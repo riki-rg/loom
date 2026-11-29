@@ -34,6 +34,15 @@ import kotlin.coroutines.resume
  */
 @UnstableApi
 object Downloads {
+    /**
+     * Set while a download should stop. One download runs at a time (the service is single-job),
+     * so a shared flag is enough and needs no plumbing through every call.
+     */
+    @Volatile
+    var cancelled: Boolean = false
+
+    fun cancel() { cancelled = true }
+
     private const val ROOT = "Loom"
     private const val MIME = "audio/mp4"
     /** `Music/Loom`; RELATIVE_PATH must end with a slash. */
@@ -123,22 +132,47 @@ object Downloads {
         val raw = scratch?.let { File(it, "src.m4a") }
         val target = raw ?: File(ctx.cacheDir, "dl-direct.m4a")
 
-        fetch(stream.url, stream.userAgent, target, onProgress, onSample)
-        val finished = if (needsTrim) {
-            val cut = File(scratch, "cut.m4a")
-            trim(ctx, target, cut, startMs, endMs)
+        // The scratch copies must go away on every path, including a cancel or a failed fetch;
+        // a cancelled trimmed track previously left a whole source file in cache/dl forever.
+        try {
+            fetch(stream.url, stream.userAgent, target, onProgress, onSample)
+            val finished = if (needsTrim) {
+                val cut = File(scratch, "cut.m4a")
+                trim(ctx, target, cut, startMs, endMs)
+                target.delete()
+                cut
+            } else {
+                target
+            }
+            // trim() can run for minutes with no suspension point, so a cancel that arrived
+            // during it would otherwise still publish the track the user cancelled.
+            if (cancelled) throw java.util.concurrent.CancellationException("download cancelled")
+            publish(ctx, finished, t, playlist)
+        } finally {
             target.delete()
-            cut
-        } else {
-            target
+            scratch?.deleteRecursively()
         }
-        val uri = publish(ctx, finished, t, playlist)
-        finished.delete()
-        if (scratch != null) scratch.deleteRecursively()
-        uri
     }
 
-    /** The finished file with this exact name, if it is already in the library. */
+    /**
+     * A decodable local copy of [t], if the user has downloaded it. Only downloaded tracks can
+     * have a real waveform: see the note on `Waveform.peaks` about why streams are not decoded.
+     *
+     * MediaStore rows are content:// URIs, so the bytes are copied once into cache.
+     */
+    fun localFile(ctx: Context, t: Track): File? {
+        val name = fileName(t)
+        val row = all(ctx).values.flatten().firstOrNull { it.name == name } ?: return null
+        val out = File(File(ctx.cacheDir, "peaks").apply { mkdirs() }, name)
+        if (out.length() > 0) return out
+        val copied = runCatching {
+            ctx.contentResolver.openInputStream(row.uri)?.use { i ->
+                out.outputStream().use { o -> i.copyTo(o) }
+            }
+        }.isSuccess
+        return if (copied && out.length() > 0) out else null
+    }
+
     private fun alreadyThere(ctx: Context, t: Track, playlist: String?): Uri? =
         ctx.contentResolver.query(
             MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
@@ -187,6 +221,7 @@ object Downloads {
                 var windowBytes = 0L
                 var speed = 0L
                 while (true) {
+                    if (cancelled) throw java.util.concurrent.CancellationException("download cancelled")
                     val n = input.read(buf)
                     if (n < 0) break
                     out.write(buf, 0, n)
@@ -283,8 +318,9 @@ object Downloads {
     fun remove(ctx: Context, uri: Uri): Boolean =
         runCatching { ctx.contentResolver.delete(uri, null, null) > 0 }.getOrDefault(false)
 
+    /** One decimal, with the comma this app's Indonesian copy uses everywhere else. */
     fun sizeText(bytes: Long): String = when {
-        bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0)
+        bytes >= 1L shl 20 -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1048576.0).replace('.', ',')
         bytes > 0 -> "${bytes / 1024} KB"
         else -> "—"
     }

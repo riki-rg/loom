@@ -59,7 +59,7 @@ class DownloadsTest {
     fun sizeTextSwitchesUnitAtOneMegabyte() {
         assertEquals("—", Downloads.sizeText(0))
         assertEquals("512 KB", Downloads.sizeText(512 * 1024L))
-        assertEquals("1.5 MB", Downloads.sizeText((1.5 * 1048576).toLong()))
+        assertEquals("1,5 MB", Downloads.sizeText((1.5 * 1048576).toLong()))
     }
 
     /**
@@ -116,4 +116,21 @@ class DownloadsTest {
         assertNull(d.folder)
     }
 
+
+    /** Sizes use the comma the rest of the Indonesian copy uses, not a decimal point. */
+    @Test
+    fun sizeTextUsesTheCommaTheRestOfTheCopyUses() {
+        assertEquals("3,0 MB", Downloads.sizeText(3L * 1024 * 1024))
+        assertEquals("900 KB", Downloads.sizeText(900L * 1024))
+        assertEquals("\u2014", Downloads.sizeText(0))
+    }
+
+    /** The flag the download loop reads; a cancel must be visible to it. */
+    @Test
+    fun cancelSetsTheFlagTheLoopReads() {
+        Downloads.cancelled = false
+        Downloads.cancel()
+        assertTrue(Downloads.cancelled)
+        Downloads.cancelled = false
+    }
 }

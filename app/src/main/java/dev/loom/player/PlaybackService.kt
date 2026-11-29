@@ -61,6 +61,26 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * The island leaves the screen when nothing is playing. A pause gets a grace period, so
+     * pausing to read a message does not snatch it away, but it never lingers as clutter.
+     */
+    private var idleJob: kotlinx.coroutines.Job? = null
+
+    private fun scheduleIdleHide(paused: Boolean) {
+        idleJob?.cancel()
+        if (!paused) return
+        idleJob = islandScope.launch {
+            kotlinx.coroutines.delay(IDLE_HIDE_MS)
+            // Re-check: the user may have pressed play during the wait. Buffering is still
+            // playback — a slow network must not make the island vanish mid-track.
+            val p = session?.player
+            if (p?.isPlaying != true && p?.playbackState != androidx.media3.common.Player.STATE_BUFFERING) {
+                island?.hide()
+            }
+        }
+    }
+
     private fun syncIsland() {
         val p = session?.player ?: return
         // The permission can be granted after the service started, and the switch lives in
@@ -100,6 +120,7 @@ class PlaybackService : MediaSessionService() {
             p.duration.coerceAtLeast(0L),
         )
         overlay.updateBitrate(streamBitrate(p))
+        scheduleIdleHide(paused = !p.isPlaying)
         if (lyricsTrackId != track.id) {
             lyricsTrackId = track.id
             lyricsJob?.cancel()
@@ -245,11 +266,24 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PREV = "dev.loom.PREV"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
 
+        /** Grace period after a pause before the island leaves the screen. */
+        const val IDLE_HIDE_MS = 12_000L
+
         /**
          * Bitrate of the stream the resolver actually opened, per track id. ExoPlayer reports 0
          * for a bare progressive URL, so `currentTracks` is not a usable source for this.
          */
         private val resolvedBitrates = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        /** The URL and headers that actually play, kept for the waveform decode. */
+        private val resolvedUrls = java.util.concurrent.ConcurrentHashMap<String, String>()
+        private val resolvedHeaders = java.util.concurrent.ConcurrentHashMap<String, Map<String, String>>()
+
+        /** What the waveform should decode for [trackId]; null until the track has been resolved. */
+        fun streamSource(trackId: String): Pair<String, Map<String, String>>? {
+            val url = resolvedUrls[trackId] ?: return null
+            return url to (resolvedHeaders[trackId] ?: emptyMap())
+        }
 
         /** Last bitrate handed to the player, in kbps; 0 until something is resolved. */
         @Volatile
@@ -291,6 +325,10 @@ class PlaybackService : MediaSessionService() {
                 // The island and the lyrics header read this, so it has to be the stream that
                 // actually plays, not a second resolve with a different cap.
                 if (stream.bitrate > 0) resolvedBitrates[track.id] = stream.bitrate
+                // The waveform decodes this exact URL, so it describes the audio being heard.
+                resolvedUrls[track.id] = stream.url
+                resolvedHeaders[track.id] = if (stream.userAgent.isBlank()) emptyMap()
+                else mapOf("User-Agent" to stream.userAgent)
                 spec.withUri(android.net.Uri.parse(stream.url))
             }
             return ExoPlayer.Builder(ctx)
