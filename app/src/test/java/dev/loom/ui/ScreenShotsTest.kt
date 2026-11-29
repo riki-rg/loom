@@ -26,9 +26,14 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeLeft
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import kotlinx.coroutines.launch
+import org.junit.Assert.assertEquals
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.loom.core.LyricLine
@@ -159,6 +164,43 @@ class ScreenShotsTest {
     @Test
     fun onboardingProfileForm() = shoot("onboarding-profile") {
         OnboardingScreen(UiState(artistSearch = "NIKI", artistResults = listOf(track)), {}, {}, {})
+    }
+
+    /**
+     * Drives a real swipe: the pager must follow the finger and land on the next tab. Captured
+     * mid-drag so the knob position is visible, not just the final state.
+     */
+    @Test
+    fun swipeFromHomeToSearch() {
+        var settled = -1
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                val pager = androidx.compose.foundation.pager.rememberPagerState(initialPage = 2) { Tab.entries.size }
+                val scope = androidx.compose.runtime.rememberCoroutineScope()
+                settled = pager.settledPage
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    androidx.compose.foundation.pager.HorizontalPager(state = pager) { i ->
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text(Tab.entries[i].label, style = MaterialTheme.typography.headlineMedium)
+                        }
+                    }
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+                        FloatingNav(
+                            Tab.entries[pager.currentPage],
+                            HazeState(),
+                            swipe = pager.currentPage + pager.currentPageOffsetFraction,
+                        ) { t -> scope.launch { pager.animateScrollToPage(Tab.entries.indexOf(t)) } }
+                    }
+                }
+            }
+        }
+        // Start on Home (index 2), swipe left: the pager must settle on Search (index 3).
+        compose.onRoot().performTouchInput { swipeLeft() }
+        compose.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        Thread.sleep(400)
+        capture("swipe-home-to-search")
+        assertEquals("swipe left from Home must settle on Search", 3, compose.runOnIdle { settled })
     }
 
     @Test

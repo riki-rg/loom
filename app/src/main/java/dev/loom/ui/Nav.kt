@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import dev.chrisbanes.haze.HazeState
 
 private fun Tab.icon(): ImageVector = when (this) {
@@ -56,21 +57,30 @@ private val KnobSize = 46.dp
  * rise above the edge — and slides between equal slots. Only the glow is allowed to bleed past
  * the bar, so the silhouette stays a clean pill at every position.
  *
+ * [swipe] is the pager's fractional position. When a drag is in progress the knob rides the
+ * finger; with no drag the value equals [current]'s index, so taps still glide smoothly.
+ *
  * Nothing about the layout animates: fixed bar height, fixed slot widths, one animated offset.
  */
 @Composable
-fun FloatingNav(current: Tab, haze: HazeState, onPick: (Tab) -> Unit) {
+fun FloatingNav(current: Tab, haze: HazeState, swipe: Float? = null, onPick: (Tab) -> Unit) {
     val tabs = Tab.entries
     Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
         BoxWithConstraints(Modifier.fillMaxWidth().height(BarHeight)) {
             val slot = maxWidth / tabs.size
             val index = tabs.indexOf(current).coerceAtLeast(0)
 
-            val slide by animateFloatAsState(
-                targetValue = index * slot.value,
+            val target = (swipe ?: index.toFloat()).coerceIn(0f, (tabs.size - 1).toFloat())
+            val animated by animateFloatAsState(
+                targetValue = target * slot.value,
                 animationSpec = spring(dampingRatio = 0.8f, stiffness = 380f),
                 label = "knobSlide",
             )
+            // During a drag the knob must sit under the finger, not spring toward it: a spring
+            // here reads as lag. Taps have no drag, so they keep the glide.
+            val slide = if (swipe != null) target * slot.value else animated
+            // The knob shows the page it is heading for, so it swaps at the halfway point.
+            val shown = tabs[target.roundToInt().coerceIn(0, tabs.size - 1)]
 
             Box(
                 Modifier
@@ -92,7 +102,7 @@ fun FloatingNav(current: Tab, haze: HazeState, onPick: (Tab) -> Unit) {
                         contentAlignment = Alignment.Center,
                     ) {
                         // The active slot keeps its space but draws no icon: the knob covers it.
-                        if (tab != current) {
+                        if (tab != shown) {
                             Icon(
                                 tab.icon(),
                                 contentDescription = tab.label,
@@ -128,8 +138,8 @@ fun FloatingNav(current: Tab, haze: HazeState, onPick: (Tab) -> Unit) {
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        current.icon(),
-                        contentDescription = current.label,
+                        shown.icon(),
+                        contentDescription = shown.label,
                         tint = MaterialTheme.colorScheme.onPrimary,
                         modifier = Modifier.size(23.dp),
                     )

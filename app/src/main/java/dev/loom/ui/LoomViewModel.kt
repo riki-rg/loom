@@ -163,6 +163,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
             profile = store.profile, profileComplete = store.profileComplete,
             onboardingRequired = store.onboardingRequired, audioQuality = store.audioQuality,
             eqGains = store.eqGains, eq = dev.loom.player.Eq.presetOf(store.eqGains.toIntArray()),
+            tab = Tab.entries.firstOrNull { it.name == store.tab } ?: Tab.HOME,
         )
         observeDownloads()
     }
@@ -286,13 +287,16 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setTab(t: Tab) {
+        store.tab = t.name
         val s = _state.value
         // Tapping the tab you are already on goes back to its root, the way every
         // bottom-nav app behaves. Switching tabs keeps each tab's detail page intact.
         _state.value = if (s.tab == t && s.openPlaylist.containsKey(t)) {
             s.copy(openPlaylist = s.openPlaylist - t)
         } else {
-            s.copy(tab = t)
+            // Leaving Search must clear its page state, or the stale flag keeps the pager locked
+            // and Back keeps closing a page that is no longer on screen.
+            s.copy(tab = t, searchOpen = if (t == Tab.SEARCH) s.searchOpen else false)
         }
         when (t) {
             Tab.HOME -> if (_state.value.shelves.isEmpty()) loadHome()
@@ -818,6 +822,15 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     fun setPlaylistIcon(name: String, icon: String) {
         store.setPlaylistIcon(name, icon)
         _state.value = _state.value.copy(playlists = store.playlists)
+    }
+
+    /** Copies the picked photo off the main thread and returns the key to persist; null on failure. */
+    suspend fun importPlaylistPhoto(uri: android.net.Uri, name: String): String? =
+        withContext(Dispatchers.IO) { store.importPlaylistPhoto(uri, name) }
+
+    /** The picker failed, so the cover did not change; say so instead of closing silently. */
+    fun photoFailed() {
+        _state.value = _state.value.copy(error = "Could not save that photo")
     }
 
     fun removePlaylist(name: String) {

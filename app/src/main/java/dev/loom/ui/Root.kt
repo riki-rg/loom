@@ -1,6 +1,8 @@
 package dev.loom.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -49,6 +51,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
@@ -102,7 +106,9 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -172,6 +178,14 @@ fun Root(vm: LoomViewModel) {
     // alive while it is off screen, so returning to a tab resumes where it was.
     val tabStates = rememberSaveableStateHolder()
 
+    // One pager for the whole tab strip. Declared out here, not inside the content Box, so the
+    // floating nav can read its live position instead of only the settled tab.
+    val tabs = Tab.entries
+    val scope = rememberCoroutineScope()
+    val pager = rememberPagerState(
+        initialPage = tabs.indexOf(state.tab).coerceAtLeast(0),
+    ) { tabs.size }
+
     Box(Modifier.fillMaxSize().background(ambientBrush(accent, accent2))) {
         // hazeSource marks this subtree as the thing the glass chrome blurs.
         Box(
@@ -188,72 +202,88 @@ fun Root(vm: LoomViewModel) {
                     onCancel = null,
                     onSuggestArtists = vm::loadArtistSuggestions,
                     )
-            } else tabStates.SaveableStateProvider(state.tab.name) {
-                val open = state.openHere
-                if (open != null) {
-                    PlaylistDetail(
-                        state = state,
-                        onBack = vm::closePlaylist,
-                        onPlay = vm::play,
-                        onLike = vm::toggleLike,
-                        onMenu = vm::openMenu,
-                        onRemoveTrack = vm::removeFromPlaylist,
-                        onRename = { vm.renamePlaylist(open.title, it) },
-                        onDelete = { vm.removePlaylist(open.title); vm.closePlaylist() },
-                        onSave = { open.collection?.let(vm::toggleSaved) },
-                        onDownloadAll = { vm.downloadPlaylist(open.title, open.tracks) },
-                    )
-                } else {
-                    // Tabs cross-fade and slide the way the nav knob does, so switching feels like
-                    // one motion instead of a hard cut. Cheap: only opacity + offset animate.
-                    AnimatedContent(
-                        targetState = state.tab,
-                        transitionSpec = {
-                            (fadeIn(tween(180)) + slideInHorizontally(tween(220)) { it / 14 })
-                                .togetherWith(fadeOut(tween(120)))
-                        },
-                        label = "tab",
-                    ) { tab ->
-                    when (tab) {
-                        Tab.HOME -> HomeScreen(state, vm::openCollection, vm::play, vm::toggleLike, vm::openMenu, vm::loadRotatingBlocks)
-                        Tab.FOR_YOU -> ForYouScreen(state, vm::openCollection, vm::play, vm::toggleLike, vm::openMenu, vm::loadRotatingBlocks)
-                        Tab.PLAYLIST -> {
-                            val imp by vm.importing.collectAsState()
-                            QueueScreen(
-                                state,
-                                vm::setLib,
-                                vm::openCollection,
-                                { t, q -> vm.play(t, q) },
-                                vm::toggleLike,
-                                vm::playQuery,
-                                vm::createPlaylist,
-                                vm::removePlaylist,
-                                vm::setPlaylistIcon,
-                                vm::openLocal,
-                                imp,
-                                vm::setImportSource,
-                                vm::setImportInput,
-                                vm::runImport,
-                                vm::closeImport,
-                                vm::playFile,
-                                vm::removeDownloadFile,
+            } else {
+                // Tabs live in a pager so a horizontal drag moves between them by hand, and the
+                // nav knob tracks the finger instead of jumping. The order is the nav order, so
+                // swiping left from Home reaches Search and swiping right reaches For You.
+                // Nav tap → glide to that page. Swipe → report only once the page settles, so a
+                // half-finished drag never changes the selected tab.
+                LaunchedEffect(state.tab) {
+                    val target = tabs.indexOf(state.tab).coerceAtLeast(0)
+                    if (pager.currentPage != target) pager.animateScrollToPage(target)
+                }
+                LaunchedEffect(pager.settledPage) {
+                    val tab = tabs[pager.settledPage]
+                    if (tab != state.tab) vm.setTab(tab)
+                }
+
+                HorizontalPager(
+                    state = pager,
+                    beyondViewportPageCount = 1,
+                    // A detail page or an open search page is a focused surface; swiping out of it
+                    // would leave a Back handler pointing at something no longer on screen.
+                    userScrollEnabled = state.openHere == null && !state.searchOpen,
+                    key = { tabs[it].name },
+                ) { i ->
+                    val tab = tabs[i]
+                    tabStates.SaveableStateProvider(tab.name) {
+                        val open = state.openPlaylist[tab]
+                        if (open != null) {
+                            PlaylistDetail(
+                                open = open,
+                                state = state,
+                                onBack = vm::closePlaylist,
+                                onPlay = vm::play,
+                                onLike = vm::toggleLike,
+                                onMenu = vm::openMenu,
+                                onRemoveTrack = vm::removeFromPlaylist,
+                                onRename = { vm.renamePlaylist(open.title, it) },
+                                onDelete = { vm.removePlaylist(open.title); vm.closePlaylist() },
+                                onSave = { open.collection?.let(vm::toggleSaved) },
+                                onDownloadAll = { vm.downloadPlaylist(open.title, open.tracks) },
                             )
+                        } else when (tab) {
+                            Tab.HOME -> HomeScreen(state, vm::openCollection, vm::play, vm::toggleLike, vm::openMenu, vm::loadRotatingBlocks)
+                            Tab.FOR_YOU -> ForYouScreen(state, vm::openCollection, vm::play, vm::toggleLike, vm::openMenu, vm::loadRotatingBlocks)
+                            Tab.PLAYLIST -> {
+                                val imp by vm.importing.collectAsState()
+                                QueueScreen(
+                                    state,
+                                    vm::setLib,
+                                    vm::openCollection,
+                                    { t, q -> vm.play(t, q) },
+                                    vm::toggleLike,
+                                    vm::playQuery,
+                                    vm::createPlaylist,
+                                    vm::removePlaylist,
+                                    vm::setPlaylistIcon,
+                                    vm::importPlaylistPhoto,
+                                    vm::photoFailed,
+                                    vm::openLocal,
+                                    imp,
+                                    vm::setImportSource,
+                                    vm::setImportInput,
+                                    vm::runImport,
+                                    vm::closeImport,
+                                    vm::playFile,
+                                    vm::removeDownloadFile,
+                                )
+                            }
+                            Tab.SEARCH -> SearchScreen(
+                                state,
+                                vm::setQuery,
+                                vm::search,
+                                vm::playQuery,
+                                { t -> vm.play(t) },
+                                vm::toggleLike,
+                                vm::removeQuery,
+                                vm::clearQueries,
+                                vm::openSearch,
+                                vm::closeSearch,
+                                vm::openGenre,
+                            )
+                            Tab.SETTINGS -> SettingsScreen(vm, theme, state)
                         }
-                        Tab.SEARCH -> SearchScreen(
-                            state,
-                            vm::setQuery,
-                            vm::search,
-                            vm::playQuery,
-                            { t -> vm.play(t) },
-                            vm::toggleLike,
-                            vm::removeQuery,
-                            vm::clearQueries,
-                            vm::openSearch,
-                            vm::closeSearch,
-                            vm::openGenre,
-                        )
-                        Tab.SETTINGS -> SettingsScreen(vm, theme, state)
-                    }
                     }
                 }
             }
@@ -283,7 +313,16 @@ fun Root(vm: LoomViewModel) {
                 onToggle = vm::togglePlay,
                 onSkip = vm::skip,
             ) { vm.openPlayer() }
-            FloatingNav(state.tab, haze) { vm.setTab(it) }
+            FloatingNav(
+                state.tab,
+                haze,
+                // Live fractional page, so the knob follows the swipe instead of snapping.
+                swipe = pager.currentPage + pager.currentPageOffsetFraction,
+            ) { t ->
+                vm.setTab(t)
+                // Cancels any in-flight fling: the tap wins, not the momentum.
+                scope.launch { pager.animateScrollToPage(tabs.indexOf(t).coerceAtLeast(0)) }
+            }
         }
 
         // Full player slides over everything, including the nav.
@@ -766,6 +805,8 @@ private fun QueueScreen(
     onCreatePlaylist: (String) -> Boolean,
     onRemovePlaylist: (String) -> Unit,
     onPlaylistIcon: (String, String) -> Unit,
+    onImportPlaylistPhoto: suspend (android.net.Uri, String) -> String?,
+    onPhotoFailed: () -> Unit,
     onOpenLocal: (String) -> Unit,
     importState: LoomViewModel.Importing,
     onImportSource: (Source) -> Unit,
@@ -777,14 +818,28 @@ private fun QueueScreen(
 ) {
     var naming by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
-    // Which playlist is choosing an icon; null closes the dialog.
-    var iconFor by remember { mutableStateOf<NamedPlaylist?>(null) }
+    val scope = rememberCoroutineScope()
+    // Which playlist is choosing an icon; null closes the dialog. Only the name is saveable, and
+    // that is enough: a pick survives the process being killed while the picker is in front.
+    var iconName by rememberSaveable { mutableStateOf<String?>(null) }
+    val iconFor = iconName?.let { n -> state.playlists.firstOrNull { it.name == n } }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        val pl = iconFor ?: return@rememberLauncherForActivityResult
+        // Copy now: the picker's read grant dies with the dialog, the copy lives on.
+        uri?.let { u ->
+            scope.launch {
+                val key = onImportPlaylistPhoto(u, pl.name)
+                if (key != null) { onPlaylistIcon(pl.name, key); iconName = null }
+                else onPhotoFailed()
+            }
+        }
+    }
 
     iconFor?.let { pl ->
         // Floating, not an AlertDialog: the mosaic preview needs room, and a dialog that shows
         // what the cover will look like is the point of picking an icon.
         Dialog(
-            onDismissRequest = { iconFor = null },
+            onDismissRequest = { iconName = null },
             properties = DialogProperties(usePlatformDefaultWidth = false),
         ) {
             Column(
@@ -828,7 +883,7 @@ private fun QueueScreen(
                 ) {
                     PlaylistIcons.all.forEach { (name, icon) ->
                         IconButton(
-                            onClick = { onPlaylistIcon(pl.name, name); iconFor = null },
+                            onClick = { onPlaylistIcon(pl.name, name); iconName = null },
                             modifier = Modifier
                                 .size(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
@@ -849,8 +904,10 @@ private fun QueueScreen(
                 }
                 Spacer(Modifier.height(10.dp))
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { onPlaylistIcon(pl.name, ""); iconFor = null }) { Text("Pakai sampul") }
-                    TextButton(onClick = { iconFor = null }) { Text("Batal") }
+                    // Gallery photo: the most personal option, so it sits before the reset.
+                    TextButton(onClick = { picker.launch("image/*") }) { Text("Dari galeri") }
+                    TextButton(onClick = { onPlaylistIcon(pl.name, ""); iconName = null }) { Text("Pakai sampul") }
+                    TextButton(onClick = { iconName = null }) { Text("Batal") }
                 }
             }
         }
@@ -893,7 +950,7 @@ private fun QueueScreen(
                             onOpen = { onOpenLocal(pl.name) },
                             onPlay = { pl.tracks.firstOrNull()?.let { t -> onPlay(t, pl.tracks) } },
                             onDelete = { onRemovePlaylist(pl.name) },
-                            onIcon = { iconFor = pl },
+                            onIcon = { iconName = pl.name },
                         )
                     }
                 }
@@ -1087,6 +1144,7 @@ private fun QueueScreen(
 
 @Composable
 private fun PlaylistDetail(
+    open: OpenPlaylist,
     state: UiState,
     onBack: () -> Unit,
     onPlay: (Track, List<Track>) -> Unit,
@@ -1098,7 +1156,6 @@ private fun PlaylistDetail(
     onSave: () -> Unit,
     onDownloadAll: () -> Unit,
 ) {
-    val open = state.openHere ?: return
     val title = open.title
     val tracks = open.tracks
     val saved = open.collection?.let { c -> state.saved.any { it.id == c.id } } == true
@@ -1251,7 +1308,22 @@ fun MosaicCover(tracks: List<Track>, size: androidx.compose.ui.unit.Dp, icon: St
     val arts = tracks.mapNotNull { it.art.takeIf(String::isNotBlank) }.distinct().take(4)
     val shape = RoundedCornerShape(18.dp)
     val pinned = PlaylistIcons.of(icon)
+    // A picked photo wins over both the mark and the mosaic: it is the most specific choice.
+    // The file is checked, not trusted: a key can outlive its file (cleared storage, restored
+    // prefs), and a missing file would otherwise render an empty box with no way back.
+    val photo = icon.removePrefix(dev.loom.core.PLAYLIST_COVER_PREFIX).takeIf {
+        icon.startsWith(dev.loom.core.PLAYLIST_COVER_PREFIX) && java.io.File(it).exists()
+    }
     Box(Modifier.size(size).clip(shape).background(MaterialTheme.colorScheme.surfaceVariant)) {
+        if (photo != null) {
+            AsyncImage(
+                model = photo,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            return@Box
+        }
         if (pinned != null) {
             Icon(
                 pinned,
