@@ -25,6 +25,12 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import dev.loom.core.Music
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /** Chrome UA: googlevideo and SoundCloud CDN both reject the ExoPlayer default. */
 private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
@@ -36,6 +42,9 @@ private const val SEEK_FORWARD = "dev.loom.SEEK_FORWARD"
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var island: IslandOverlay? = null
+    private val islandScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var lyricsJob: kotlinx.coroutines.Job? = null
+    private var lyricsTrackId: String? = null
 
     /**
      * Mirrors the player into the floating island. One listener, so the island can never drift
@@ -45,6 +54,14 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) = syncIsland()
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = syncIsland()
         override fun onPlaybackStateChanged(playbackState: Int) = syncIsland()
+        override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
+            val p = session?.player ?: return
+            val format = p.currentTracks.groups.asSequence()
+                .filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
+                .flatMap { group -> (0 until group.length).asSequence().map { group.getTrackFormat(it) } }
+                .firstOrNull { it.bitrate > 0 }
+            island?.updateBitrate(format?.bitrate ?: 0)
+        }
     }
 
     private fun syncIsland() {
@@ -85,6 +102,17 @@ class PlaybackService : MediaSessionService() {
             p.currentPosition.coerceAtLeast(0L),
             p.duration.coerceAtLeast(0L),
         )
+        if (lyricsTrackId != track.id) {
+            lyricsTrackId = track.id
+            lyricsJob?.cancel()
+            overlay.updateLyrics(emptyList())
+            lyricsJob = islandScope.launch {
+                val lines = withContext(Dispatchers.IO) {
+                    runCatching { Music.lyrics(track).second }.getOrDefault(emptyList())
+                }
+                if (session?.player?.currentMediaItem?.mediaId == track.id) island?.updateLyrics(lines)
+            }
+        }
     }
 
     override fun onCreate() {
@@ -200,6 +228,8 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         runCatching { unregisterReceiver(islandReceiver) }
+        islandScope.cancel()
+        lyricsJob?.cancel()
         island?.hide()
         island = null
         session?.player?.removeListener(islandListener)

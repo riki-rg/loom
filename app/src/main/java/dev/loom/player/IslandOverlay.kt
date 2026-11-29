@@ -5,6 +5,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.view.MotionEvent
+import android.graphics.Matrix
+import android.graphics.Typeface
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
@@ -13,12 +16,14 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
+import android.animation.ValueAnimator
+import android.view.animation.DecelerateInterpolator
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import dev.loom.core.LyricLine
 import dev.loom.MainActivity
 import dev.loom.core.Track
 import dev.loom.ui.IslandSpec
@@ -49,19 +54,28 @@ class IslandOverlay(
     private var disc: DiscView? = null
     private var title: TextView? = null
     private var time: TextView? = null
+    private var lyric: TextView? = null
+    private var bitrate: TextView? = null
     private var bars: BarsView? = null
-    private var playPause: ImageView? = null
+    private var expanded = false
+    private var lyrics: List<LyricLine> = emptyList()
+    private var bitrateText: String = ""
+    private var lastInteraction = 0L
+    private var morph: ValueAnimator? = null
 
     private var track: Track? = null
     private var playing = false
     private var positionMs = 0L
     private var durationMs = 0L
+    private var discRotation = 0f
 
     private val tick = object : Runnable {
         override fun run() {
             live().let { (pos, dur) -> positionMs = pos; durationMs = dur }
+            if (playing) discRotation = (discRotation + 12f) % 360f
+            if (expanded && android.os.SystemClock.uptimeMillis() - lastInteraction > 5_000) collapse()
             push()
-            if (playing) Handler(Looper.getMainLooper()).postDelayed(this, 250)
+            if (playing || expanded) Handler(Looper.getMainLooper()).postDelayed(this, 250)
         }
     }
 
@@ -76,11 +90,85 @@ class IslandOverlay(
         push()
         val h = Handler(Looper.getMainLooper())
         h.removeCallbacks(tick)
-        if (isPlaying) h.postDelayed(tick, 250)
+        if (isPlaying || expanded) h.postDelayed(tick, 250)
     }
 
-    fun update(isPlaying: Boolean, pos: Long, dur: Long) {
-        show(track ?: return, isPlaying, pos, dur)
+    fun updateLyrics(lines: List<LyricLine>) {
+        lyrics = lines
+        push()
+    }
+
+    fun updateBitrate(bitsPerSecond: Int) {
+        bitrateText = if (bitsPerSecond > 0) "${bitsPerSecond / 1000} kbps" else ""
+        push()
+    }
+
+    private fun expand() {
+        if (expanded) { lastInteraction = android.os.SystemClock.uptimeMillis(); return }
+        expanded = true
+        lastInteraction = android.os.SystemClock.uptimeMillis()
+        val root = root ?: return
+        val lp = params ?: return
+        root.removeAllViews()
+        buildContent(root, true)
+        root.alpha = 0.82f
+        morph?.cancel()
+        Handler(Looper.getMainLooper()).removeCallbacks(tick)
+        Handler(Looper.getMainLooper()).postDelayed(tick, 250)
+        val startW = lp.width
+        val startH = lp.height
+        val endW = dp(minOf(340, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
+        val endH = dp(132)
+        morph = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                lp.width = (startW + (endW - startW) * f).toInt()
+                lp.height = (startH + (endH - startH) * f).toInt()
+                root.background = capsuleBackground(26f - 4f * f)
+                root.alpha = 0.82f + 0.18f * f
+                runCatching { wm.updateViewLayout(root, lp) }
+            }
+            start()
+        }
+        push()
+    }
+
+    private fun collapse() {
+        if (!expanded) return
+        expanded = false
+        val root = root ?: return
+        val lp = params ?: return
+        root.removeAllViews()
+        buildContent(root, false)
+        root.alpha = 1f
+        morph?.cancel()
+        Handler(Looper.getMainLooper()).removeCallbacks(tick)
+        if (playing) Handler(Looper.getMainLooper()).postDelayed(tick, 250)
+        val startW = lp.width
+        val startH = lp.height
+        val endW = dp(minOf(190, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
+        val endH = dp(52)
+        morph = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 300
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                lp.width = (startW + (endW - startW) * f).toInt()
+                lp.height = (startH + (endH - startH) * f).toInt()
+                root.background = capsuleBackground(22f + 4f * f)
+                root.alpha = 1f - 0.18f * f
+                runCatching { wm.updateViewLayout(root, lp) }
+            }
+            start()
+        }
+        push()
+    }
+
+    private fun capsuleBackground(radiusDp: Float) = GradientDrawable().apply {
+        cornerRadius = dp(radiusDp.toInt()).toFloat()
+        setColor(Color.argb(242, 0, 0, 0))
     }
 
     /** Detaches the view but keeps it, so a test can measure and draw it. */
@@ -102,13 +190,12 @@ class IslandOverlay(
         val t = track ?: return
         title?.text = t.title
         time?.text = "${IslandSpec.clock(positionMs)} · ${IslandSpec.clock(durationMs)}"
-        val icon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-        if (playPause?.tag != icon) {
-            playPause?.setImageResource(icon)
-            playPause?.tag = icon
-        }
+        val lyricIndex = lyrics.indexOfLast { it.start * 1000 <= positionMs }
+        lyric?.text = lyrics.getOrNull(lyricIndex)?.text ?: "♪  Sedang diputar"
+        bitrate?.text = bitrateText
         disc?.apply {
             spinning = playing
+            recordAngle = discRotation
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             invalidate()
         }
@@ -120,25 +207,42 @@ class IslandOverlay(
         val capsule = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = GradientDrawable().apply {
-                cornerRadius = dp(IslandSpec.RADIUS_DP).toFloat()
-                setColor(Color.argb(242, 0, 0, 0))
-            }
-            setPadding(dp(IslandSpec.PAD_DP), 0, dp(IslandSpec.PAD_DP), 0)
-            // Tapping the body opens the app on the lyrics page, not the whole player.
-            setOnClickListener {
-                runCatching {
-                    ctx.startActivity(
-                        android.content.Intent(ctx, MainActivity::class.java)
-                            .setAction(MainActivity.ACTION_OPEN_LYRICS)
-                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP)
-                    )
+            background = capsuleBackground(26f)
+            setPadding(dp(8), 0, dp(8), 0)
+            setOnTouchListener { _, event ->
+                if (expanded && event.action == android.view.MotionEvent.ACTION_DOWN) {
+                    lastInteraction = android.os.SystemClock.uptimeMillis()
                 }
+                false
             }
+            setOnClickListener { if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis() else expand() }
         }
+        root = capsule
+        buildContent(capsule, false)
+        val screenDp = ctx.resources.configuration.screenWidthDp
+        val width = dp(minOf(190, IslandSpec.maxWidthDp(screenDp)))
+        val lp = WindowManager.LayoutParams(
+            width, dp(52),
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
+            PixelFormat.TRANSLUCENT,
+        ).apply {
+            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+            // Camera-aligned: anchor the compact capsule at the physical top, not below the clock.
+            y = dp(IslandSpec.TOP_DP)
+        }
+        runCatching { wm.addView(capsule, lp) }.onFailure { root = null; return }
+        params = lp
+    }
 
+    private fun buildContent(capsule: LinearLayout, large: Boolean) {
+        capsule.orientation = LinearLayout.HORIZONTAL
+        capsule.gravity = Gravity.CENTER_VERTICAL
+        capsule.setPadding(dp(if (large) 12 else 8), dp(if (large) 10 else 0), dp(if (large) 12 else 8), dp(if (large) 10 else 0))
         val discView = DiscView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(IslandSpec.ART_DP), dp(IslandSpec.ART_DP))
+            layoutParams = LinearLayout.LayoutParams(dp(if (large) 42 else 30), dp(if (large) 42 else 30))
         }
         capsule.addView(discView)
         capsule.addView(spacer(dp(8)))
@@ -148,86 +252,47 @@ class IslandOverlay(
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleView = TextView(ctx).apply {
-            setTextColor(Color.WHITE)
-            textSize = 13f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, 0, 0, 0)
+            setTextColor(Color.WHITE); textSize = if (large) 13f else 12f
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
         val timeView = TextView(ctx).apply {
-            setTextColor(Color.argb(170, 255, 255, 255))
-            textSize = 10f
-            maxLines = 1
+            setTextColor(Color.argb(170, 255, 255, 255)); textSize = 10f; maxLines = 1
+        }
+        val lyricView = TextView(ctx).apply {
+            setTextColor(Color.WHITE); textSize = 12f; maxLines = 2
+            ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = if (large) View.VISIBLE else View.GONE
         }
         text.addView(titleView)
-        text.addView(timeView)
+        if (large) {
+            timeView.textSize = 9f
+            text.addView(timeView)
+            text.addView(lyricView)
+        } else {
+            val compactMeta = TextView(ctx).apply {
+                this.text = bitrateText
+                setTextColor(Color.argb(180, 255, 255, 255)); textSize = 9f
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+            }
+            text.addView(compactMeta)
+            bitrate = compactMeta
+        }
         capsule.addView(text)
-        capsule.addView(spacer(dp(6)))
-
-        val barsView = BarsView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(12))
+        if (large) {
+            val barsView = BarsView(ctx).apply { layoutParams = LinearLayout.LayoutParams(dp(28), dp(16)) }
+            capsule.addView(spacer(dp(8))); capsule.addView(barsView)
+            bars = barsView
+        } else {
+            bars = null
         }
-        capsule.addView(barsView)
-        capsule.addView(spacer(dp(6)))
-
-        capsule.addView(button(android.R.drawable.ic_media_previous) { send(PlaybackService.ACTION_PREV) })
-        val pp = button(android.R.drawable.ic_media_pause) { send(PlaybackService.ACTION_TOGGLE) }
-        capsule.addView(pp)
-        capsule.addView(button(android.R.drawable.ic_media_next) { send(PlaybackService.ACTION_NEXT) })
-
-        disc = discView
-        title = titleView
-        time = timeView
-        bars = barsView
-        playPause = pp
-        // Fill the text first: an empty TextView measures to almost nothing.
+        disc = discView; title = titleView; time = timeView; lyric = lyricView
+        if (large) bitrate = null
         push()
-
-        // Cap relative to this screen: a fixed cap wider than a small phone ran off both edges.
-        val screenDp = ctx.resources.configuration.screenWidthDp
-        val capDp = IslandSpec.maxWidthDp(screenDp)
-        capsule.measure(
-            View.MeasureSpec.makeMeasureSpec(dp(capDp), View.MeasureSpec.EXACTLY),
-            View.MeasureSpec.makeMeasureSpec(dp(IslandSpec.HEIGHT_DP), View.MeasureSpec.EXACTLY),
-        )
-
-        val lp = WindowManager.LayoutParams(
-            dp(capDp),
-            dp(IslandSpec.HEIGHT_DP),
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-            else
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.TYPE_PHONE,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                @Suppress("DEPRECATION") WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED,
-            PixelFormat.TRANSLUCENT,
-        ).apply {
-            gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            // Status bar height, so the capsule clears the clock and the notch cutout.
-            y = dp(IslandSpec.TOP_DP) + statusBarHeight()
-        }
-
-        runCatching { wm.addView(capsule, lp) }.onFailure { return }
-        root = capsule
-        params = lp
-    }
-
-    private fun statusBarHeight(): Int {
-        val id = ctx.resources.getIdentifier("status_bar_height", "dimen", "android")
-        return if (id > 0) ctx.resources.getDimensionPixelSize(id) else dp(24)
     }
 
     private fun spacer(w: Int) = View(ctx).apply {
         layoutParams = LinearLayout.LayoutParams(w, 1)
-    }
-
-    private fun button(icon: Int, onClick: () -> Unit) = ImageView(ctx).apply {
-        setImageResource(icon)
-        setColorFilter(Color.WHITE)
-        scaleType = ImageView.ScaleType.FIT_CENTER
-        layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply { marginStart = dp(4); marginEnd = dp(4) }
-        setOnClickListener { onClick() }
     }
 
     private fun send(action: String) {
@@ -242,6 +307,7 @@ class IslandOverlay(
     private class DiscView(ctx: Context) : View(ctx) {
         var progress = 0f
         var spinning = false
+        var recordAngle = 0f
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val rect = RectF()
 
@@ -258,6 +324,16 @@ class IslandOverlay(
             canvas.drawCircle(c, c, radius * 0.30f, paint)
             paint.color = Color.BLACK
             canvas.drawCircle(c, c, radius * 0.08f, paint)
+            // Center label follows the record: a music-note glyph, not a generic blue dot.
+            paint.style = Paint.Style.FILL
+            paint.color = Color.WHITE
+            paint.textAlign = Paint.Align.CENTER
+            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            paint.textSize = radius * 0.48f
+            canvas.save()
+            canvas.rotate(recordAngle, c, c)
+            canvas.drawText("♫", c, c + paint.textSize * 0.34f, paint)
+            canvas.restore()
 
             // Track ring, then the played arc.
             paint.style = Paint.Style.STROKE

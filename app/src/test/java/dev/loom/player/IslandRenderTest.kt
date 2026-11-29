@@ -37,6 +37,7 @@ class IslandRenderTest {
 
             val overlay = IslandOverlay(ctx) { 83_000L to 214_000L }
             overlay.show(track, true, 83_000L, 214_000L)
+            overlay.updateLyrics(listOf(dev.loom.core.LyricLine(80.0, "Ku ingin kau tahu")))
             val view = overlay.root
             assertNotNull("no view at ${widthDp}dp", view)
             view!!
@@ -54,12 +55,6 @@ class IslandRenderTest {
             )
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
 
-            println("ISLAND ${widthDp}dp measured=${view.measuredWidth}x${view.measuredHeight} laid=${view.width}x${view.height}")
-            val g = view as android.view.ViewGroup
-            for (i in 0 until g.childCount) {
-                val c = g.getChildAt(i)
-                println("  child $i ${c.javaClass.simpleName} ${c.left},${c.top} ${c.width}x${c.height}")
-            }
             // The capsule must never be wider than the screen it floats on.
             assert(view.measuredWidth <= screenPx) {
                 "${widthDp}dp screen: capsule ${view.measuredWidth}px wider than ${screenPx}px"
@@ -74,11 +69,44 @@ class IslandRenderTest {
             canvas.drawColor(android.graphics.Color.rgb(235, 235, 240))
             canvas.translate((screenPx - view.measuredWidth) / 2f, 0f)
             view.draw(canvas)
-            println("PIXEL ${widthDp}dp bg=" + Integer.toHexString(bmp.getPixel(2, 2)) +
-                " mid=" + Integer.toHexString(bmp.getPixel(bmp.width / 2, bmp.height / 2)))
             val out = File("build/screenshots").apply { mkdirs() }.resolve("island-${widthDp}dp.png")
             out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            println("ISLAND ${widthDp}dp -> ${out.absolutePath} ${bmp.width}x${bmp.height}")
+            println("ISLAND compact ${widthDp}dp -> ${out.absolutePath} ${bmp.width}x${bmp.height}")
+
+            // Expand from the actual click listener, complete the morph and render mode two.
+            view.performClick()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(350))
+            fun texts(v: android.view.View): List<String> = when (v) {
+                is android.widget.TextView -> listOf(v.text.toString())
+                is android.view.ViewGroup -> (0 until v.childCount).flatMap { texts(v.getChildAt(it)) }
+                else -> emptyList()
+            }
+            println("EXPANDED ${widthDp}: ${texts(view)} size=${view.width}x${view.height}")
+            assert(texts(view).contains("Ku ingin kau tahu")) { "expanded mode omitted the live lyric" }
+            val expandedWidth = view.layoutParams.width
+            val expandedHeight = view.layoutParams.height
+            assert(expandedWidth > capPx / 2) { "expanded island did not widen at ${widthDp}dp: $expandedWidth" }
+            assert(expandedHeight > heightPx) { "expanded island did not grow at ${widthDp}dp: $expandedHeight" }
+            view.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(expandedWidth, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(expandedHeight, android.view.View.MeasureSpec.EXACTLY),
+            )
+            view.layout(0, 0, expandedWidth, expandedHeight)
+            val expanded = Bitmap.createBitmap(screenPx, expandedHeight, Bitmap.Config.ARGB_8888)
+            val c2 = Canvas(expanded)
+            c2.drawColor(android.graphics.Color.rgb(235, 235, 240))
+            c2.translate((screenPx - expandedWidth) / 2f, 0f)
+            view.draw(c2)
+            val out2 = File("build/screenshots").resolve("island-expanded-${widthDp}dp.png")
+            out2.outputStream().use { expanded.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            println("ISLAND expanded ${widthDp}dp -> ${out2.absolutePath} ${expanded.width}x${expanded.height}")
+            if (widthDp == 360) {
+                // Playing state keeps the timeout tick alive; after no input, mode two must fold.
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(5_500))
+                assert(view.layoutParams.height == heightPx) { "expanded island did not auto-collapse" }
+            }
+            overlay.hide()
         }
     }
 }
