@@ -24,8 +24,8 @@ object IslandSpec {
     const val COMPACT_WIDTH_DP = 152
     const val EXPANDED_WIDTH_DP = 360
     const val COMPACT_HEIGHT_DP = 40
-    /** Tall enough for a title, a waveform and a transport row; the old 108 held two lines. */
-    const val EXPANDED_HEIGHT_DP = 196
+    /** Chip, title, artist, wave, lyric, timestamps, 44dp transport row. */
+    const val EXPANDED_HEIGHT_DP = 216
     const val TOP_DP = 1
     const val RADIUS_DP = 26
     const val PAD_DP = 8

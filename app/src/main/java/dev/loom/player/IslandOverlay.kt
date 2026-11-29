@@ -46,10 +46,12 @@ class IslandOverlay(
     private val live: () -> Pair<Long, Long> = { 0L to 0L },
     /** 0 = off, 1 = repeat all, 2 = repeat one. Read on every tick, like [live]. */
     private val modeOf: () -> Int = { 0 },
+    /** The cover's most vivid colour, or 0 while it is still being read. */
+    private val accentOf: () -> Int = { 0 },
 ) {
 
-    /** Accent for the active repeat button; matches the player's own waveform colour role. */
-    private val accent = Color.rgb(120, 170, 255)
+    /** Falls back to a neutral tint until the cover's own colour arrives. */
+    private var accent = Color.rgb(120, 170, 255)
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
@@ -180,9 +182,13 @@ class IslandOverlay(
         push()
     }
 
+    /**
+     * A dark tint of the cover's own colour, so the card belongs to the poster it is playing.
+     * Kept dark enough that white text stays readable on any artwork.
+     */
     private fun capsuleBackground(radiusDp: Float) = GradientDrawable().apply {
         cornerRadius = dp(radiusDp.toInt()).toFloat()
-        setColor(Color.argb(242, 0, 0, 0))
+        setColor(IslandContrast.cardColor(accentOf()))
     }
 
     /** Detaches the view but keeps it, so a test can measure and draw it. */
@@ -224,8 +230,10 @@ class IslandOverlay(
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             phase = positionMs / 1000f
             active = playing
+            tint = accent
             invalidate()
         }
+        accentOf().takeIf { it != 0 }?.let { accent = it }
         // The two repeat buttons mirror the player's real mode, so they cannot drift from it.
         val mode = modeOf()
         repeatAllView?.setTextColor(if (mode == 1) accent else Color.WHITE)
@@ -258,6 +266,9 @@ class IslandOverlay(
                 }
             }
             setOnClickListener { if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis() else expand() }
+            // The expanded panel is taller than a comfortable swipe target, so the gesture is read
+            // on the root and the children must not consume it.
+            isClickable = true
         }
         root = capsule
         buildContent(capsule, false)
@@ -326,6 +337,11 @@ class IslandOverlay(
      * Upgrade by passing peaks down from the service, which does have the context.
      */
     private fun buildExpanded(capsule: LinearLayout) {
+        // Every text colour comes from the card, never hard-coded: a bright poster would
+        // otherwise leave white text at ~2:1.
+        val card = IslandContrast.cardColor(accentOf())
+        val ink = IslandContrast.textColor(card)
+        val inkMuted = IslandContrast.mutedColor(card)
         capsule.orientation = LinearLayout.VERTICAL
         capsule.gravity = Gravity.CENTER_HORIZONTAL
         capsule.setPadding(dp(18), dp(14), dp(18), dp(10))
@@ -337,18 +353,18 @@ class IslandOverlay(
         // No block behind the chip: in the reference it floats on the card.
         val chip = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
         chip.addView(TextView(ctx).apply {
-            text = "\u25CF"; setTextColor(Color.argb(200, 255, 255, 255)); textSize = 9f
+            text = "\u25CF"; setTextColor(inkMuted); textSize = 9f
             setPadding(0, 0, dp(5), 0)
         })
         chip.addView(TextView(ctx).apply {
-            text = outputLabel(); setTextColor(Color.argb(225, 255, 255, 255)); textSize = 11f
+            text = outputLabel(); setTextColor(ink); textSize = 11f
         })
         head.addView(chip)
         head.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
         capsule.addView(head)
 
         val titleView = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 17f
+            setTextColor(ink); textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(6), 0, 0)
@@ -356,7 +372,7 @@ class IslandOverlay(
         capsule.addView(titleView)
 
         val artistView = TextView(ctx).apply {
-            setTextColor(Color.argb(190, 255, 255, 255)); textSize = 12f
+            setTextColor(inkMuted); textSize = 12f
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
         capsule.addView(artistView)
@@ -365,16 +381,24 @@ class IslandOverlay(
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(30),
             ).apply { topMargin = dp(6) }
+            onSeek = { f -> send(PlaybackService.ACTION_SEEK, (f * durationMs).toLong()) }
         }
         capsule.addView(wave)
+
+        val lyricView = TextView(ctx).apply {
+            setTextColor(ink); textSize = 11f
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(3), 0, 0)
+        }
+        capsule.addView(lyricView)
 
         // Both ends under the bar, in the reference's dot style (01.14, not 1:14).
         val times = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
         val elapsed = TextView(ctx).apply {
-            setTextColor(Color.argb(165, 255, 255, 255)); textSize = 10f
+            setTextColor(inkMuted); textSize = 10f
         }
         val total = TextView(ctx).apply {
-            setTextColor(Color.argb(165, 255, 255, 255)); textSize = 10f
+            setTextColor(inkMuted); textSize = 10f
         }
         times.addView(elapsed)
         times.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
@@ -385,7 +409,7 @@ class IslandOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, dp(40),
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(44),
             ).apply { topMargin = dp(2) }
         }
         // Five controls in the reference order. Each repeat button owns its own mode; the state
@@ -398,7 +422,7 @@ class IslandOverlay(
         listOf(repeatAll, prev, play, next, repeatOne).forEach { row.addView(it) }
         capsule.addView(row)
 
-        title = titleView; time = elapsed; lyric = null; bars = null
+        title = titleView; time = elapsed; lyric = lyricView; bars = null
         artistViewRef = artistView; totalView = total
         disc = null
         waveView = wave
@@ -412,7 +436,7 @@ class IslandOverlay(
         TextView(ctx).apply {
             text = glyph
             contentDescription = label
-            setTextColor(Color.WHITE)
+            setTextColor(IslandContrast.textColor(IslandContrast.cardColor(accentOf())))
             textSize = 19f
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
@@ -443,11 +467,13 @@ class IslandOverlay(
         layoutParams = LinearLayout.LayoutParams(w, 1)
     }
 
-    private fun send(action: String) {
+    private fun send(action: String, ms: Long = -1L) {
         // A broadcast, not startService: the app is in the background while the island is up, and
         // startForegroundService would demand a startForeground() within 5s or crash.
         ctx.sendBroadcast(
-            android.content.Intent(action).setPackage(ctx.packageName)
+            android.content.Intent(action)
+                .setPackage(ctx.packageName)
+                .putExtra(PlaybackService.EXTRA_MS, ms)
         )
     }
 
@@ -513,7 +539,9 @@ class IslandOverlay(
             style = Paint.Style.STROKE
         }
         private val path = Path()
-        private val accent = Color.rgb(245, 190, 205)
+        var tint = Color.rgb(245, 190, 205)
+        /** Fired with a fraction of the track while the user drags, and again on release. */
+        var onSeek: ((Float) -> Unit)? = null
 
         override fun onDraw(canvas: Canvas) {
             val mid = height / 2f
@@ -535,15 +563,38 @@ class IslandOverlay(
                     x += step
                 }
                 paint.strokeWidth = dp(3.4f)
-                paint.color = accent
+                paint.color = tint
                 canvas.drawPath(path, paint)
             }
 
             val r = dp(4.5f)
             paint.style = Paint.Style.FILL
-            paint.color = accent
+            paint.color = tint
             canvas.drawCircle(seam.coerceIn(r, width - r), mid, r, paint)
             paint.style = Paint.Style.STROKE
+        }
+
+        @SuppressLint("ClickableViewAccessibility")
+        override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN,
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    onSeek?.invoke((event.x / width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    onSeek?.invoke((event.x / width.coerceAtLeast(1)).coerceIn(0f, 1f))
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    parent?.requestDisallowInterceptTouchEvent(false)
+                    true
+                }
+                else -> super.onTouchEvent(event)
+            }
+            return true
         }
 
         private fun dp(v: Float) = v * resources.displayMetrics.density

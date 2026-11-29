@@ -54,6 +54,16 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) = syncIsland()
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = syncIsland()
         override fun onPlaybackStateChanged(playbackState: Int) = syncIsland()
+
+        /**
+         * A track that cannot be resolved used to make Media3 skip silently to the next item, so
+         * clearing the cache looked like the app jumping to a different song — and it walked the
+         * whole queue that way. Stop at the first failure instead.
+         */
+        override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+            session?.player?.pause()
+            syncIsland()
+        }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             val p = session?.player ?: return
             // Same source the island reads: the resolved stream first, decoder metadata second.
@@ -99,6 +109,7 @@ class PlaybackService : MediaSessionService() {
                 (session?.player?.currentPosition ?: 0L).coerceAtLeast(0L) to
                     (session?.player?.duration ?: 0L).coerceAtLeast(0L)
             },
+            accentOf = { accentFor() },
             modeOf = {
                 when (session?.player?.repeatMode) {
                     androidx.media3.common.Player.REPEAT_MODE_ALL -> 1
@@ -213,12 +224,7 @@ class PlaybackService : MediaSessionService() {
         session?.player?.addListener(islandListener)
         // RECEIVER_NOT_EXPORTED only exists from API 33; on 26-32 the two-arg overload keeps the
         // receiver private to this app anyway, since these actions are never broadcast publicly.
-        val filter = android.content.IntentFilter().apply {
-            addAction(ACTION_TOGGLE)
-            addAction(ACTION_NEXT)
-            addAction(ACTION_PREV)
-            addAction(ACTION_REFRESH)
-        }
+        val filter = islandFilter()
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             registerReceiver(islandReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
         } else {
@@ -233,6 +239,39 @@ class PlaybackService : MediaSessionService() {
                 }
             })
         }
+    }
+
+    /** Cached per artwork URL: the island repaints four times a second and must not re-decode. */
+    private val accents = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /**
+     * The most vivid colour in the current cover, so the island's background and progress line
+     * follow the poster the way the reference does. Read from cache only on the tick; the decode
+     * happens once, off the main thread.
+     */
+    private fun accentFor(): Int {
+        val art = (session?.player?.currentMediaItem?.mediaMetadata?.artworkUri?.toString()) ?: return 0
+        accents[art]?.let { return it }
+        if (accents.containsKey(art)) return 0
+        accents[art] = 0 // placeholder: one decode per URL, not one per tick
+        islandScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    coil.Coil.imageLoader(this@PlaybackService).execute(
+                        coil.request.ImageRequest.Builder(this@PlaybackService)
+                            .data(art)
+                            .size(48, 48)
+                            .allowHardware(false)
+                            .build(),
+                    ).drawable?.let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap }
+                }.getOrNull()
+            }
+            bmp?.let { dev.loom.ui.ArtAccent.of(art, it) }?.let {
+                accents[art] = it
+                syncIsland()
+            }
+        }
+        return 0
     }
 
     /**
@@ -261,6 +300,8 @@ class PlaybackService : MediaSessionService() {
                         androidx.media3.common.Player.REPEAT_MODE_ONE
                     }
                 // Loom left the foreground: no player event fires, so the island has to be asked.
+                ACTION_SEEK -> intent.getLongExtra(EXTRA_MS, -1L)
+                    .takeIf { it >= 0 }?.let { p.seekTo(it) }
                 ACTION_REFRESH -> syncIsland()
             }
         }
@@ -289,7 +330,20 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PREV = "dev.loom.PREV"
         const val ACTION_REPEAT_ALL = "dev.loom.REPEAT_ALL"
         const val ACTION_REPEAT_ONE = "dev.loom.REPEAT_ONE"
+        const val ACTION_SEEK = "dev.loom.SEEK"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
+        const val EXTRA_MS = "dev.loom.MS"
+
+        /** Every action the island sends. A missing entry means a dead button, silently. */
+        fun islandFilter(): android.content.IntentFilter = android.content.IntentFilter().apply {
+            addAction(ACTION_TOGGLE)
+            addAction(ACTION_NEXT)
+            addAction(ACTION_PREV)
+            addAction(ACTION_REPEAT_ALL)
+            addAction(ACTION_REPEAT_ONE)
+            addAction(ACTION_SEEK)
+            addAction(ACTION_REFRESH)
+        }
 
         /** Grace period after a pause before the island leaves the screen. */
         const val IDLE_HIDE_MS = 12_000L
