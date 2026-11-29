@@ -561,6 +561,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feed(
     val homeIds = state.topTracks.map { it.source.name + it.id }.toSet()
     val top = (if (personal) state.forYouTracks.filterNot { it.source.name + it.id in homeIds } else state.topTracks)
         .take(3)
+    val shown = (top.map { it.source.name + it.id }).toMutableSet()
     if (top.isNotEmpty()) {
         itemsIndexed(top, key = { _, t -> "ft" + t.id }) { i, t ->
             NumberedTrackRow(
@@ -568,6 +569,24 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feed(
                 liked = state.liked.any { it.id == t.id && it.source == t.source },
                 onPlay = { onPlay(t, top) }, onLike = { onLike(t) }, onMenu = { onMenu(t) },
             )
+        }
+    }
+
+    // Quick picks: two compact song rows per column, sourced only from this tab's real feed.
+    val sourceTracks = if (personal) state.forYouTracks else state.topTracks
+    val quickPicks = sourceTracks.filter { shown.add(it.source.name + it.id) }.take(8)
+    if (quickPicks.isNotEmpty()) {
+        item { SectionTitle("Quick picks", quickPicks.size) }
+        items(quickPicks.chunked(2), key = { group -> "quick-" + group.first().id }) { group ->
+            Column(Modifier.fillMaxWidth()) {
+                group.forEach { t ->
+                    QuickPickRow(
+                        t = t,
+                        selected = state.current?.id == t.id,
+                        onClick = { onPlay(t, quickPicks) },
+                    )
+                }
+            }
         }
     }
 
@@ -607,6 +626,28 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feed(
  * Compact horizontal track row for the rotating blocks: artwork, title, artist. Tapping plays, the
  * three-dot opens the same sheet as everywhere else.
  */
+@Composable
+private fun QuickPickRow(t: Track, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().height(64.dp).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AsyncImage(
+            model = t.art,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)),
+        )
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+            Text(t.artist, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
 @Composable
 private fun TrackCarousel(
     tracks: List<Track>,
