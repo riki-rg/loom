@@ -350,9 +350,8 @@ fun Root(vm: LoomViewModel) {
                 eq = state.eq,
                 onShuffle = vm::toggleShuffle,
                 onRepeatMode = vm::setRepeatMode,
-                // The waveform borrows the cover's colour. The URL travels with the bitmap so a
-                // load that finishes after a skip is filed under the cover it actually belongs to.
-                onArtReady = { url, bmp -> vm.setArtAccent(ArtAccent.of(url, bmp)) },
+                // No waveform in this layout, so the accent has no consumer.
+                onArtReady = { _, _ -> },
                 onLyrics = vm::openLyrics,
                 onClose = vm::closePlayer,
                 onToggle = vm::togglePlay,

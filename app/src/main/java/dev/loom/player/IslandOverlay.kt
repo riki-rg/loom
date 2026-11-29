@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Path
 import android.graphics.Paint
 import android.view.MotionEvent
 import android.graphics.Matrix
@@ -43,7 +44,12 @@ class IslandOverlay(
     private val ctx: Context,
     /** Live (position, duration) in ms. Read on every tick, so the clock and ring actually move. */
     private val live: () -> Pair<Long, Long> = { 0L to 0L },
+    /** 0 = off, 1 = repeat all, 2 = repeat one. Read on every tick, like [live]. */
+    private val modeOf: () -> Int = { 0 },
 ) {
+
+    /** Accent for the active repeat button; matches the player's own waveform colour role. */
+    private val accent = Color.rgb(120, 170, 255)
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
@@ -57,6 +63,12 @@ class IslandOverlay(
     private var lyric: TextView? = null
     private var bitrate: TextView? = null
     private var bars: BarsView? = null
+    private var waveView: IslandWave? = null
+    private var artistViewRef: TextView? = null
+    private var totalView: TextView? = null
+    private var repeatAllView: TextView? = null
+    private var repeatOneView: TextView? = null
+    private var playView: TextView? = null
     private var expanded = false
     private var lyrics: List<LyricLine> = emptyList()
     private var bitrateText: String = ""
@@ -194,7 +206,10 @@ class IslandOverlay(
     private fun push() {
         val t = track ?: return
         title?.text = t.title
-        time?.text = "${IslandSpec.clock(positionMs)} · ${IslandSpec.clock(durationMs)}"
+        artistViewRef?.text = t.artist
+        // The reference writes the time with a dot, not a colon.
+        time?.text = dotClock(positionMs)
+        totalView?.text = dotClock(durationMs)
         val lyricIndex = lyrics.indexOfLast { it.start * 1000 <= positionMs }
         lyric?.text = lyrics.getOrNull(lyricIndex)?.text ?: "♪  Sedang diputar"
         bitrate?.text = bitrateText
@@ -205,6 +220,17 @@ class IslandOverlay(
             invalidate()
         }
         bars?.apply { active = playing; phase = positionMs / 1000f; invalidate() }
+        waveView?.apply {
+            progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+            phase = positionMs / 1000f
+            active = playing
+            invalidate()
+        }
+        // The two repeat buttons mirror the player's real mode, so they cannot drift from it.
+        val mode = modeOf()
+        repeatAllView?.setTextColor(if (mode == 1) accent else Color.WHITE)
+        repeatOneView?.setTextColor(if (mode == 2) accent else Color.WHITE)
+        playView?.text = if (playing) "\u2759\u2759" else "\u25B6"
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -254,57 +280,163 @@ class IslandOverlay(
     }
 
     private fun buildContent(capsule: LinearLayout, large: Boolean) {
+        if (large) {
+            buildExpanded(capsule)
+            push()
+            return
+        }
         capsule.orientation = LinearLayout.HORIZONTAL
         capsule.gravity = Gravity.CENTER_VERTICAL
-        capsule.setPadding(dp(if (large) 10 else 6), dp(if (large) 6 else 0), dp(if (large) 10 else 6), dp(if (large) 6 else 0))
+        capsule.setPadding(dp(6), 0, dp(6), 0)
         val discView = DiscView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(if (large) 34 else 24), dp(if (large) 34 else 24))
+            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
         }
         capsule.addView(discView)
-        capsule.addView(spacer(dp(if (large) 6 else 4)))
+        capsule.addView(spacer(dp(4)))
 
         val text = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
         val titleView = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = if (large) 13f else 12f
+            setTextColor(Color.WHITE); textSize = 12f
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        val timeView = TextView(ctx).apply {
-            setTextColor(Color.argb(170, 255, 255, 255)); textSize = 10f; maxLines = 1
-        }
-        val lyricView = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 12f; maxLines = 2
+        val compactMeta = TextView(ctx).apply {
+            this.text = bitrateText
+            setTextColor(Color.argb(180, 255, 255, 255)); textSize = 9f
+            maxLines = 1
             ellipsize = android.text.TextUtils.TruncateAt.END
-            visibility = if (large) View.VISIBLE else View.GONE
         }
         text.addView(titleView)
-        if (large) {
-            timeView.textSize = 9f
-            text.addView(timeView)
-            text.addView(lyricView)
-        } else {
-            val compactMeta = TextView(ctx).apply {
-                this.text = bitrateText
-                setTextColor(Color.argb(180, 255, 255, 255)); textSize = 9f
-                maxLines = 1
-                ellipsize = android.text.TextUtils.TruncateAt.END
-            }
-            text.addView(compactMeta)
-            bitrate = compactMeta
-        }
+        text.addView(compactMeta)
         capsule.addView(text)
-        if (large) {
-            val barsView = BarsView(ctx).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(13)) }
-            capsule.addView(spacer(dp(6))); capsule.addView(barsView)
-            bars = barsView
-        } else {
-            bars = null
+
+        bitrate = compactMeta
+        bars = null
+        disc = discView; title = titleView; time = null; lyric = null
+    }
+
+    /**
+     * The expanded panel, matched to the reference: frosted card, output chip, title, artist,
+     * one wavy progress line with a knob, both timestamps, five transport controls.
+     *
+     * `shortcut:` the wave is drawn from the playback position, not decoded from audio. An overlay
+     * window has no app context to reach the download cache and a decode would stall the tick.
+     * Upgrade by passing peaks down from the service, which does have the context.
+     */
+    private fun buildExpanded(capsule: LinearLayout) {
+        capsule.orientation = LinearLayout.VERTICAL
+        capsule.gravity = Gravity.CENTER_HORIZONTAL
+        capsule.setPadding(dp(18), dp(14), dp(18), dp(10))
+
+        val head = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
         }
-        disc = discView; title = titleView; time = timeView; lyric = lyricView
-        if (large) bitrate = null
-        push()
+        // No block behind the chip: in the reference it floats on the card.
+        val chip = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
+        chip.addView(TextView(ctx).apply {
+            text = "\u25CF"; setTextColor(Color.argb(200, 255, 255, 255)); textSize = 9f
+            setPadding(0, 0, dp(5), 0)
+        })
+        chip.addView(TextView(ctx).apply {
+            text = outputLabel(); setTextColor(Color.argb(225, 255, 255, 255)); textSize = 11f
+        })
+        head.addView(chip)
+        head.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        capsule.addView(head)
+
+        val titleView = TextView(ctx).apply {
+            setTextColor(Color.WHITE); textSize = 17f
+            setTypeface(typeface, Typeface.BOLD)
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+            setPadding(0, dp(6), 0, 0)
+        }
+        capsule.addView(titleView)
+
+        val artistView = TextView(ctx).apply {
+            setTextColor(Color.argb(190, 255, 255, 255)); textSize = 12f
+            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
+        }
+        capsule.addView(artistView)
+
+        val wave = IslandWave(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(30),
+            ).apply { topMargin = dp(6) }
+        }
+        capsule.addView(wave)
+
+        // Both ends under the bar, in the reference's dot style (01.14, not 1:14).
+        val times = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val elapsed = TextView(ctx).apply {
+            setTextColor(Color.argb(165, 255, 255, 255)); textSize = 10f
+        }
+        val total = TextView(ctx).apply {
+            setTextColor(Color.argb(165, 255, 255, 255)); textSize = 10f
+        }
+        times.addView(elapsed)
+        times.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
+        times.addView(total)
+        capsule.addView(times)
+
+        val row = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(40),
+            ).apply { topMargin = dp(2) }
+        }
+        // Five controls in the reference order. Each repeat button owns its own mode; the state
+        // is read from the player on every tick, so the panel cannot drift from it.
+        val repeatAll = actionButton("\u21BA", "Ulangi semua") { send(PlaybackService.ACTION_REPEAT_ALL) }
+        val prev = actionButton("\u25C0\u25C0", "Sebelumnya") { send(PlaybackService.ACTION_PREV) }
+        val play = actionButton("\u2759\u2759", "Putar") { send(PlaybackService.ACTION_TOGGLE) }
+        val next = actionButton("\u25B6\u25B6", "Berikutnya") { send(PlaybackService.ACTION_NEXT) }
+        val repeatOne = actionButton("\u21BB", "Ulangi satu") { send(PlaybackService.ACTION_REPEAT_ONE) }
+        listOf(repeatAll, prev, play, next, repeatOne).forEach { row.addView(it) }
+        capsule.addView(row)
+
+        title = titleView; time = elapsed; lyric = null; bars = null
+        artistViewRef = artistView; totalView = total
+        disc = null
+        waveView = wave
+        repeatAllView = repeatAll
+        repeatOneView = repeatOne
+        playView = play
+    }
+
+    /** One transport button; the icon is a glyph, so no drawable resources are needed. */
+    private fun actionButton(glyph: String, label: String, onClick: () -> Unit): TextView =
+        TextView(ctx).apply {
+            text = glyph
+            contentDescription = label
+            setTextColor(Color.WHITE)
+            textSize = 19f
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
+            setOnClickListener { onClick() }
+        }
+
+    private fun outputLabel(): String {
+        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
+        val type = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
+            .firstOrNull { it.isSink && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
+            ?.type
+        return when (type) {
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
+            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headphone"
+            android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "Headset USB"
+            else -> "Speaker ponsel"
+        }
+    }
+
+    private fun dotClock(ms: Long): String {
+        val s = (ms / 1000).coerceAtLeast(0)
+        return String.format(java.util.Locale.US, "%02d.%02d", s / 60, s % 60)
     }
 
     private fun spacer(w: Int) = View(ctx).apply {
@@ -366,6 +498,55 @@ class IslandOverlay(
         }
 
         private fun stroke() = resources.displayMetrics.density * 2.2f
+    }
+
+    /**
+     * One progress line: a hairline track, the played part drawn as a thick soft wave, and a round
+     * knob at the seam. Matches the reference, which is a wavy bar rather than separate bars.
+     */
+    private class IslandWave(ctx: Context) : View(ctx) {
+        var progress = 0f
+        var phase = 0f
+        var active = false
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeCap = Paint.Cap.ROUND
+            style = Paint.Style.STROKE
+        }
+        private val path = Path()
+        private val accent = Color.rgb(245, 190, 205)
+
+        override fun onDraw(canvas: Canvas) {
+            val mid = height / 2f
+            val seam = (width * progress).coerceIn(0f, width.toFloat())
+
+            paint.strokeWidth = dp(1.2f)
+            paint.color = Color.argb(70, 255, 255, 255)
+            canvas.drawLine(seam, mid, width.toFloat(), mid, paint)
+
+            if (seam > 1f) {
+                path.reset()
+                // A travelling sine gives the soft hand-drawn wobble without any audio data.
+                val step = dp(3f).coerceAtLeast(2f)
+                var x = 0f
+                path.moveTo(0f, mid)
+                while (x <= seam) {
+                    val y = mid + sin(x * 0.09f + phase * 2.4f) * dp(if (active) 3.2f else 2.2f)
+                    path.lineTo(x, y)
+                    x += step
+                }
+                paint.strokeWidth = dp(3.4f)
+                paint.color = accent
+                canvas.drawPath(path, paint)
+            }
+
+            val r = dp(4.5f)
+            paint.style = Paint.Style.FILL
+            paint.color = accent
+            canvas.drawCircle(seam.coerceIn(r, width - r), mid, r, paint)
+            paint.style = Paint.Style.STROKE
+        }
+
+        private fun dp(v: Float) = v * resources.displayMetrics.density
     }
 
     /** Four bars, a deterministic function of position. Not an FFT, same as the in-app meter. */
