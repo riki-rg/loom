@@ -15,6 +15,9 @@ data class MusicProfile(
     val artists: List<String> = emptyList(),
 )
 
+/** A playlist cover picked from the gallery is stored as this prefix plus a file path. */
+const val PLAYLIST_COVER_PREFIX = "file:"
+
 class Store(private val ctx: Context) {
     private val p = ctx.getSharedPreferences("loom", Context.MODE_PRIVATE)
 
@@ -128,6 +131,14 @@ class Store(private val ctx: Context) {
     var audioQuality: Int
         get() = p.getInt("audio_quality", 0)
         set(v) = p.edit().putInt("audio_quality", v.coerceIn(0, 320)).apply()
+
+    /**
+     * Last tab the user was on. The pager restores its own page after process death, so without
+     * this the two disagree and the app visibly slides back to Home on launch.
+     */
+    var tab: String
+        get() = p.getString("tab", "HOME").orEmpty()
+        set(v) = p.edit().putString("tab", v).apply()
 
     /** Equalizer fader gains in dB, stored as a comma list so a missing key falls back to flat. */
     var eqGains: List<Int>
@@ -252,12 +263,48 @@ class Store(private val ctx: Context) {
     }
 
     fun removePlaylist(name: String) {
+        // Deleting the playlist should not leave its picked photo orphaned on disk.
+        playlists.firstOrNull { it.name == name }?.icon?.takeIf { it.startsWith(PLAYLIST_COVER_PREFIX) }
+            ?.let { runCatching { java.io.File(it.removePrefix(PLAYLIST_COVER_PREFIX)).delete() } }
         playlists = playlists.filterNot { it.name == name }
     }
 
     /** Blank clears the icon and restores the artwork mosaic. */
     fun setPlaylistIcon(name: String, icon: String) {
+        val old = playlists.firstOrNull { it.name == name }?.icon.orEmpty()
         playlists = playlists.map { if (it.name == name) it.copy(icon = icon) else it }
+        // A replaced photo leaves a file behind nobody can reach again. Keep the one still in use.
+        if (old.startsWith(PLAYLIST_COVER_PREFIX) && old != icon) {
+            runCatching { java.io.File(old.removePrefix(PLAYLIST_COVER_PREFIX)).delete() }
+        }
+    }
+
+    /**
+     * Copies a picked gallery image into app storage and returns its `file:` key. The picker's
+     * URI permission is temporary, so persisting the URI would leave a broken cover on restart.
+     */
+    fun importPlaylistPhoto(src: android.net.Uri, name: String): String? {
+        val dir = java.io.File(ctx.filesDir, "playlist-covers").apply { mkdirs() }
+        // Random name, not one derived from the playlist: a renamed playlist frees its old name,
+        // and a new playlist taking that name would otherwise share — and later delete — the file.
+        val out = java.io.File(dir, java.util.UUID.randomUUID().toString() + ".jpg")
+        // Write beside the target first: opening the real file truncates the cover the playlist
+        // still points at, so a failed copy would destroy a working image.
+        val tmp = java.io.File(dir, out.name + ".tmp")
+        val ok = runCatching {
+            ctx.contentResolver.openInputStream(src)?.use { input ->
+                tmp.outputStream().use { input.copyTo(it) }
+            } ?: return null
+            // A provider can report success while delivering nothing; an empty cover is worse
+            // than no cover, because the mosaic fallback is then unreachable.
+            tmp.length() > 0 && tmp.renameTo(out)
+        }.getOrDefault(false)
+        if (!ok) {
+            tmp.delete()
+            out.delete()
+            return null
+        }
+        return PLAYLIST_COVER_PREFIX + out.absolutePath
     }
 
     fun renamePlaylist(old: String, new: String): Boolean {
