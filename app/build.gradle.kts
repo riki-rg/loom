@@ -24,8 +24,8 @@ android {
         applicationId = "dev.loom"
         minSdk = 26
         targetSdk = 35
-        versionCode = 35
-        versionName = "1.5.9"
+        versionCode = 36
+        versionName = "1.6.0"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
 

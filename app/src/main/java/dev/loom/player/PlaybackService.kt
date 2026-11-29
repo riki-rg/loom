@@ -43,6 +43,14 @@ class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
     private var island: IslandOverlay? = null
     private val islandScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    /**
+     * The last item that actually began playing. An error is the only reason to jump back here:
+     * Media3 may already have moved to a neighbouring item when the failure lands, and returning
+     * the user to a song they never chose is worse than stopping.
+     */
+    @Volatile
+    private var stableIndex: Int = -1
+
     private var lyricsJob: kotlinx.coroutines.Job? = null
     private var lyricsTrackId: String? = null
 
@@ -52,16 +60,23 @@ class PlaybackService : MediaSessionService() {
      */
     private val islandListener = object : Player.Listener {
         override fun onIsPlayingChanged(isPlaying: Boolean) = syncIsland()
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = syncIsland()
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            // Only a real transition counts; the failure path sets this back deliberately.
+            if (mediaItem != null) stableIndex = session?.player?.currentMediaItemIndex ?: stableIndex
+            syncIsland()
+        }
         override fun onPlaybackStateChanged(playbackState: Int) = syncIsland()
 
         /**
-         * A track that cannot be resolved used to make Media3 skip silently to the next item, so
-         * clearing the cache looked like the app jumping to a different song — and it walked the
-         * whole queue that way. Stop at the first failure instead.
+         * A track that cannot be resolved makes Media3 skip to the next item when repeat or
+         * shuffle is on, which looked like the app jumping to a different song on its own.
+         * Rewind to the item that was really playing and stop there.
          */
         override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
-            session?.player?.pause()
+            val p = session?.player ?: return
+            p.pause()
+            val back = stableIndex
+            if (back >= 0 && back != p.currentMediaItemIndex) p.seekTo(back, 0L)
             syncIsland()
         }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -110,6 +125,7 @@ class PlaybackService : MediaSessionService() {
                     (session?.player?.duration ?: 0L).coerceAtLeast(0L)
             },
             accentOf = { accentFor() },
+            coverOf = { coverOf()?.bitmap },
             modeOf = {
                 when (session?.player?.repeatMode) {
                     androidx.media3.common.Player.REPEAT_MODE_ALL -> 1
@@ -242,36 +258,43 @@ class PlaybackService : MediaSessionService() {
     }
 
     /** Cached per artwork URL: the island repaints four times a second and must not re-decode. */
-    private val accents = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private class Cover(val color: Int, val bitmap: android.graphics.Bitmap?)
+    private val covers = java.util.concurrent.ConcurrentHashMap<String, Cover>()
+    private val loadingCovers = java.util.Collections.newSetFromMap(
+        java.util.concurrent.ConcurrentHashMap<String, Boolean>(),
+    )
 
     /**
      * The most vivid colour in the current cover, so the island's background and progress line
      * follow the poster the way the reference does. Read from cache only on the tick; the decode
      * happens once, off the main thread.
      */
-    private fun accentFor(): Int {
-        val art = (session?.player?.currentMediaItem?.mediaMetadata?.artworkUri?.toString()) ?: return 0
-        accents[art]?.let { return it }
-        if (accents.containsKey(art)) return 0
-        accents[art] = 0 // placeholder: one decode per URL, not one per tick
+    private fun accentFor(): Int = coverOf()?.color ?: 0
+
+    /** The current cover, or null while it is still being read. */
+    private fun coverOf(): Cover? {
+        val art = (session?.player?.currentMediaItem?.mediaMetadata?.artworkUri?.toString())
+            ?.takeIf { it.isNotBlank() } ?: return null
+        covers[art]?.let { return it }
+        if (!loadingCovers.add(art)) return null
         islandScope.launch {
             val bmp = withContext(Dispatchers.IO) {
                 runCatching {
                     coil.Coil.imageLoader(this@PlaybackService).execute(
                         coil.request.ImageRequest.Builder(this@PlaybackService)
                             .data(art)
-                            .size(48, 48)
+                            // Big enough to fill the card without a second fetch.
+                            .size(360, 360)
                             .allowHardware(false)
                             .build(),
                     ).drawable?.let { (it as? android.graphics.drawable.BitmapDrawable)?.bitmap }
                 }.getOrNull()
             }
-            bmp?.let { dev.loom.ui.ArtAccent.of(art, it) }?.let {
-                accents[art] = it
-                syncIsland()
-            }
+            val color = bmp?.let { dev.loom.ui.ArtAccent.of(art, it) } ?: 0
+            covers[art] = Cover(color, bmp)
+            syncIsland()
         }
-        return 0
+        return null
     }
 
     /**
