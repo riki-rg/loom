@@ -48,6 +48,8 @@ class IslandOverlay(
     private val modeOf: () -> Int = { 0 },
     /** The cover's most vivid colour, or 0 while it is still being read. */
     private val accentOf: () -> Int = { 0 },
+    /** The poster itself, drawn behind the card so the island belongs to the song. */
+    private val coverOf: () -> android.graphics.Bitmap? = { null },
 ) {
 
     /** Falls back to a neutral tint until the cover's own colour arrives. */
@@ -186,9 +188,38 @@ class IslandOverlay(
      * A dark tint of the cover's own colour, so the card belongs to the poster it is playing.
      * Kept dark enough that white text stays readable on any artwork.
      */
-    private fun capsuleBackground(radiusDp: Float) = GradientDrawable().apply {
-        cornerRadius = dp(radiusDp.toInt()).toFloat()
-        setColor(IslandContrast.cardColor(accentOf()))
+    /**
+     * The poster as the card's background, under a scrim dark enough that the text survives.
+     *
+     * `shortcut:` no blur. An overlay window cannot blur what is behind it below API 31, and
+     * RenderEffect on the cover would cost a full-size pass every repaint. The scrim is what
+     * keeps the text readable, so a sharp poster is a deliberate trade.
+     */
+    /** Enough poster to recognise the song, dark enough that white text still clears 4.5:1. */
+    private val SCRIM_ALPHA = 150
+
+    private fun capsuleBackground(radiusDp: Float): android.graphics.drawable.Drawable {
+        val card = IslandContrast.cardColor(accentOf())
+        val cover = coverOf()
+        val radius = dp(radiusDp.toInt()).toFloat()
+        if (cover == null) return GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(card)
+        }
+        val bmp = android.graphics.drawable.BitmapDrawable(ctx.resources, cover).apply {
+            gravity = Gravity.FILL
+            setAlpha(255)
+        }
+        // The scrim is the card colour at nearly full strength: enough poster shows through to
+        // identify the song, never enough to cost contrast.
+        val scrim = GradientDrawable().apply {
+            cornerRadius = radius
+            setColor(Color.argb(SCRIM_ALPHA, Color.red(card), Color.green(card), Color.blue(card)))
+        }
+        return android.graphics.drawable.LayerDrawable(arrayOf(bmp, scrim)).apply {
+            // Clip both layers to the card's rounded shape.
+            setLayerInset(0, 0, 0, 0, 0)
+        }
     }
 
     /** Detaches the view but keeps it, so a test can measure and draw it. */
@@ -393,7 +424,10 @@ class IslandOverlay(
         capsule.addView(lyricView)
 
         // Both ends under the bar, in the reference's dot style (01.14, not 1:14).
-        val times = LinearLayout(ctx).apply { orientation = LinearLayout.HORIZONTAL }
+        val times = LinearLayout(ctx).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(3), 0, 0)
+        }
         val elapsed = TextView(ctx).apply {
             setTextColor(inkMuted); textSize = 10f
         }

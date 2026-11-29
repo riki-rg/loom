@@ -28,6 +28,18 @@ class IslandRenderTest {
 
     private val track = Track("dQw4w9WgXcQ", "Satu Bulan", "Bernadya", "", Source.YT_MUSIC)
 
+    /** A stand-in cover: warm bands, so the card shows the poster rather than a flat tint. */
+    private val poster: android.graphics.Bitmap by lazy {
+        android.graphics.Bitmap.createBitmap(360, 360, android.graphics.Bitmap.Config.ARGB_8888).apply {
+            val c = android.graphics.Canvas(this)
+            val p = android.graphics.Paint()
+            for (i in 0 until 8) {
+                p.color = android.graphics.Color.rgb(200 - i * 12, 150 - i * 8, 40 + i * 10)
+                c.drawRect(0f, i * 45f, 360f, (i + 1) * 45f, p)
+            }
+        }
+    }
+
     @Test
     fun islandFitsAndDrawsOnEveryPhoneWidth() {
         listOf(320, 360, 411, 480).forEach { widthDp ->
@@ -39,6 +51,7 @@ class IslandRenderTest {
                 ctx,
                 live = { 83_000L to 214_000L },
                 accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+                coverOf = { poster },
             )
             overlay.show(track, true, 83_000L, 214_000L)
             overlay.updateLyrics(listOf(dev.loom.core.LyricLine(80.0, "Ku ingin kau tahu")))
