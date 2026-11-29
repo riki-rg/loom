@@ -35,7 +35,11 @@ class IslandRenderTest {
             val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
             ShadowSettings.setCanDrawOverlays(true)
 
-            val overlay = IslandOverlay(ctx, live = { 83_000L to 214_000L })
+            val overlay = IslandOverlay(
+                ctx,
+                live = { 83_000L to 214_000L },
+                accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+            )
             overlay.show(track, true, 83_000L, 214_000L)
             overlay.updateLyrics(listOf(dev.loom.core.LyricLine(80.0, "Ku ingin kau tahu")))
             val view = overlay.root
@@ -123,7 +127,12 @@ class IslandRenderTest {
         RuntimeEnvironment.setQualifiers("w411dp-h800dp-xhdpi")
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         ShadowSettings.setCanDrawOverlays(true)
-        val overlay = IslandOverlay(ctx, live = { 74_000L to 179_000L }, modeOf = { 0 })
+        val overlay = IslandOverlay(
+            ctx,
+            live = { 74_000L to 179_000L },
+            modeOf = { 0 },
+            accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+        )
         overlay.show(track, true, 74_000L, 179_000L)
         overlay.root!!.performClick()
         org.robolectric.shadows.ShadowLooper.idleMainLooper()

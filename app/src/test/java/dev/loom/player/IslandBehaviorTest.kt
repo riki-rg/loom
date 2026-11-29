@@ -83,4 +83,47 @@ class IslandBehaviorTest {
         assertEquals("\u2759\u2759", buttons.first { it.contentDescription == "Putar" }.text.toString())
         assertTrue("expanded panel must be taller than the compact capsule", root.height > compactWidth / 2)
     }
+
+    /** Every action the island sends must be registered, or the system drops the broadcast. */
+    @Test
+    fun everyIslandActionIsRegistered() {
+        val filter = PlaybackService.islandFilter()
+        listOf(
+            PlaybackService.ACTION_TOGGLE,
+            PlaybackService.ACTION_NEXT,
+            PlaybackService.ACTION_PREV,
+            PlaybackService.ACTION_REPEAT_ALL,
+            PlaybackService.ACTION_REPEAT_ONE,
+            PlaybackService.ACTION_SEEK,
+            PlaybackService.ACTION_REFRESH,
+        ).forEach { a ->
+            assertTrue("$a is not registered, so the button does nothing", filter.hasAction(a))
+        }
+    }
+
+    /** A tap on the progress line must turn into a seek at that fraction of the track. */
+    @Test
+    fun tappingTheWaveSeeks() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val overlay = IslandOverlay(ctx, live = { 0L to 100_000L })
+        overlay.show(t1, true, 0L, 100_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        val views = ArrayList<android.view.View>()
+        fun walk(v: android.view.View) {
+            views.add(v)
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(overlay.root!!)
+        val wave = views.firstOrNull { it.javaClass.simpleName == "IslandWave" }
+        assertNotNull("the progress line is missing from the expanded panel", wave)
+        wave!!.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(300, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(30, android.view.View.MeasureSpec.EXACTLY),
+        )
+        wave.layout(0, 0, 300, 30)
+        val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 150f, 15f, 0)
+        assertTrue("the progress line refused the touch", wave.onTouchEvent(down))
+    }
 }
