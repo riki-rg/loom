@@ -15,3 +15,6 @@ keystore/
 
 # Robolectric android-all jar (151MB, fetched by scripts/fetch-robolectric.sh)
 robolectric-deps/
+
+# Robolectric downloads its android-all jars here during tests.
+robolectric-deps
