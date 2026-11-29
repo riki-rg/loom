@@ -8,7 +8,14 @@ import org.json.JSONObject
  * Everything the app remembers between launches. SharedPreferences with JSON blobs: no new
  * dependency, and the payloads are small enough that a database would be overhead.
  */
-class Store(ctx: Context) {
+data class MusicProfile(
+    val gender: String? = null,
+    val ageRange: String? = null,
+    val genres: List<String> = emptyList(),
+    val artists: List<String> = emptyList(),
+)
+
+class Store(private val ctx: Context) {
     private val p = ctx.getSharedPreferences("loom", Context.MODE_PRIVATE)
 
     private fun Track.toJson() = JSONObject()
@@ -65,6 +72,49 @@ class Store(ctx: Context) {
             .putString("theme_mode", v.mode.name)
             .putLong("theme_seed", v.customSeed ?: 0L)
             .apply()
+
+    /** User-selected profile, local to this install. Demographics are optional. */
+    var profile: MusicProfile
+        get() = runCatching {
+            val o = JSONObject(p.getString("music_profile", "{}"))
+            fun strings(key: String) = o.optJSONArray(key)?.let { a ->
+                (0 until a.length()).mapNotNull { i -> a.optString(i).trim().takeIf(String::isNotEmpty) }.distinct().take(20)
+            }.orEmpty()
+            MusicProfile(
+                gender = o.optString("gender").takeIf { it.isNotBlank() },
+                ageRange = o.optString("age_range").takeIf { it.isNotBlank() },
+                genres = strings("genres"),
+                artists = strings("artists"),
+            )
+        }.getOrDefault(MusicProfile())
+        set(v) {
+            val o = JSONObject()
+            v.gender?.takeIf { it in setOf("Woman", "Man", "Non-binary", "Prefer not to say") }?.let { o.put("gender", it) }
+            v.ageRange?.takeIf { it in setOf("Under 18", "18–24", "25–34", "35–44", "45–54", "55+") }?.let { o.put("age_range", it) }
+            o.put("genres", JSONArray(v.genres.map(String::trim).filter(String::isNotEmpty).distinct().take(20)))
+            o.put("artists", JSONArray(v.artists.map(String::trim).filter(String::isNotEmpty).distinct().take(20)))
+            p.edit().putString("music_profile", o.toString()).apply()
+        }
+
+    val profileComplete: Boolean get() = profile.genres.isNotEmpty() && profile.artists.isNotEmpty()
+
+    var onboardingComplete: Boolean
+        get() = p.getBoolean("onboarding_complete", false)
+        set(v) { p.edit().putBoolean("onboarding_complete", v).apply() }
+
+    val isFreshInstall: Boolean
+        get() = runCatching {
+            val info = ctx.packageManager.getPackageInfo(ctx.packageName, 0)
+            info.firstInstallTime == info.lastUpdateTime
+        }.getOrDefault(false)
+
+    var onboardingRequired: Boolean
+        get() = p.getBoolean("onboarding_required", !onboardingComplete && isFreshInstall)
+        set(v) { p.edit().putBoolean("onboarding_required", v).apply() }
+
+    init {
+        if (!onboardingComplete && !isFreshInstall) onboardingComplete = true
+    }
 
     /** Floating island over other apps. Off until the user grants the overlay permission. */
     var islandOn: Boolean
