@@ -13,6 +13,11 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.layout.Row
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -22,6 +27,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.loom.core.LyricLine
@@ -60,6 +67,10 @@ class ScreenShotsTest {
                 Box(Modifier.fillMaxSize().background(Color.White)) { content() }
             }
         }
+        capture(name)
+    }
+
+    private fun capture(name: String) {
         repeat(6) {
             ShadowLooper.idleMainLooper()
             Thread.sleep(50)
@@ -78,6 +89,72 @@ class ScreenShotsTest {
     }
 
     private val track = Track("dQw4w9WgXcQ", "Satu Bulan", "Bernadya", "", Source.YT_MUSIC, 200_000)
+
+    @Test
+    fun onboardingGenres() {
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    OnboardingScreen(UiState(), {}, {}, null)
+                }
+            }
+        }
+        compose.onNodeWithText("Let’s start").performClick()
+        compose.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        Thread.sleep(400)
+        capture("onboarding-genres")
+    }
+
+    @Test
+    fun onboardingArtists() {
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                Box(Modifier.fillMaxSize().background(Color.White)) {
+                    OnboardingScreen(
+                        UiState(
+                            profile = dev.loom.core.MusicProfile(genres = listOf("Pop", "Indie")),
+                            artistSuggestions = listOf(
+                                track,
+                                Track("2", "Wildflower", "Billie Eilish", "", Source.YT_MUSIC),
+                                Track("3", "La La Lost You", "NIKI", "", Source.YT_MUSIC),
+                            ),
+                        ),
+                        {}, {}, null,
+                    )
+                }
+            }
+        }
+        // Welcome → page 0 → page 1: drive it like a user instead of poking internal state.
+        compose.onNodeWithText("Let’s start").performClick()
+        compose.onNodeWithText("Pop").performClick()
+        compose.onNodeWithText("Continue").performClick()
+        // The page swap is animated; idle before capturing or the frame is the old page.
+        compose.waitForIdle()
+        ShadowLooper.idleMainLooper()
+        Thread.sleep(400)
+        capture("onboarding-artists")
+    }
+
+    @Test
+    fun eqFloatingDialog() {
+        // A Dialog is a separate window, so the decorView never contains it. Render the body
+        // inside the activity instead: this checks the layout, which is what the shot is for.
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                Box(Modifier.fillMaxSize().background(Color(0xFF101014))) {
+                    EqDialogBody(
+                        gains = dev.loom.player.Eq.presets.getValue("Bass").toList(),
+                        preset = "Bass",
+                        onGains = {},
+                        onPreset = {},
+                        onDismiss = {},
+                    )
+                }
+            }
+        }
+        capture("eq-dialog")
+    }
 
     @Test
     fun onboardingProfileForm() = shoot("onboarding-profile") {

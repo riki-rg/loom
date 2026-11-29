@@ -51,6 +51,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -88,6 +89,7 @@ import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.PlaylistAdd
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -96,9 +98,12 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import dev.loom.player.Playback
@@ -117,6 +122,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.loom.core.Collection
@@ -179,6 +186,7 @@ fun Root(vm: LoomViewModel) {
                     onSearchArtists = vm::searchArtists,
                     onSave = vm::saveProfile,
                     onCancel = null,
+                    onSuggestArtists = vm::loadArtistSuggestions,
                     )
             } else tabStates.SaveableStateProvider(state.tab.name) {
                 val open = state.openHere
@@ -296,7 +304,6 @@ fun Root(vm: LoomViewModel) {
                 eq = state.eq,
                 onShuffle = vm::toggleShuffle,
                 onRepeat = vm::toggleRepeat,
-                onEq = vm::setEq,
                 onLyrics = vm::openLyrics,
                 onClose = vm::closePlayer,
                 onToggle = vm::togglePlay,
@@ -318,6 +325,14 @@ fun Root(vm: LoomViewModel) {
 
         // Track actions, opened from any three-dot button.
         val menu by vm.menuTrack.collectAsState()
+        // Floating EQ: reachable from Settings and from the player's action sheet.
+        if (state.eqOpen) EqDialog(
+            gains = state.eqGains,
+            preset = state.eq,
+            onGains = vm::setEqGains,
+            onPreset = vm::setEq,
+            onDismiss = vm::closeEq,
+        )
         // Set when "Buat playlist baru" is tapped: the track waiting for a new home.
         var newPl by remember { mutableStateOf<Track?>(null) }
         // The track waiting for a destination playlist; non-null while the picker page is open.
@@ -353,7 +368,7 @@ fun Root(vm: LoomViewModel) {
                     eq = state.eq,
                     onShuffle = { vm.toggleShuffle() },
                     onRepeat = { vm.toggleRepeat() },
-                    onEq = { vm.setEq(nextEq(state.eq)); vm.closeMenu() },
+                    onEq = { vm.openEq(); vm.closeMenu() },
                 ) else null,
             )
         }
@@ -766,10 +781,45 @@ private fun QueueScreen(
     var iconFor by remember { mutableStateOf<NamedPlaylist?>(null) }
 
     iconFor?.let { pl ->
-        AlertDialog(
+        // Floating, not an AlertDialog: the mosaic preview needs room, and a dialog that shows
+        // what the cover will look like is the point of picking an icon.
+        Dialog(
             onDismissRequest = { iconFor = null },
-            title = { Text("Ikon playlist") },
-            text = {
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            Column(
+                Modifier
+                    .padding(horizontal = 18.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(20.dp),
+            ) {
+                Text("Ikon playlist", style = MaterialTheme.typography.headlineSmall)
+                Text(
+                    pl.name,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(16.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    MosaicCover(pl.tracks, 84.dp, pl.icon)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            if (pl.icon.isBlank()) "Automatic cover" else "Pinned icon",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        Text(
+                            if (pl.icon.isBlank()) "Uses up to four tracks from this playlist."
+                            else "Tap a mark below, or switch back to the artwork.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
                 // Four per row: twelve marks fit without scrolling.
                 FlowRow(
                     Modifier.fillMaxWidth(),
@@ -779,7 +829,13 @@ private fun QueueScreen(
                     PlaylistIcons.all.forEach { (name, icon) ->
                         IconButton(
                             onClick = { onPlaylistIcon(pl.name, name); iconFor = null },
-                            modifier = Modifier.size(48.dp),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (pl.icon == name) MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                    else Color.Transparent,
+                                ),
                         ) {
                             Icon(
                                 icon,
@@ -791,12 +847,13 @@ private fun QueueScreen(
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = { onPlaylistIcon(pl.name, ""); iconFor = null }) { Text("Pakai sampul") }
-            },
-            dismissButton = { TextButton(onClick = { iconFor = null }) { Text("Batal") } },
-        )
+                Spacer(Modifier.height(10.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = { onPlaylistIcon(pl.name, ""); iconFor = null }) { Text("Pakai sampul") }
+                    TextButton(onClick = { iconFor = null }) { Text("Batal") }
+                }
+            }
+        }
     }
     var importName by remember { mutableStateOf("") }
     var draft by remember { mutableStateOf("") }
@@ -1890,6 +1947,7 @@ internal fun OnboardingScreen(
     onSearchArtists: (String) -> Unit,
     onSave: (dev.loom.core.MusicProfile) -> Unit,
     onCancel: (() -> Unit)?,
+    onSuggestArtists: (List<String>) -> Unit = {},
 ) {
     val current = state.profile
     var gender by remember(current) { mutableStateOf(current.gender.orEmpty()) }
@@ -1897,6 +1955,8 @@ internal fun OnboardingScreen(
     var genres by remember(current) { mutableStateOf(current.genres) }
     var artists by remember(current) { mutableStateOf(current.artists) }
     var started by rememberSaveable { mutableStateOf(onCancel != null) }
+    // 0 = genres, 1 = artists, 2 = optional demographics. Welcome sits before page 0.
+    var page by rememberSaveable { mutableIntStateOf(0) }
     var error by remember { mutableStateOf<String?>(null) }
     val genresAvailable = listOf("Pop", "R&B", "Hip-Hop", "Rock", "Indie", "K-Pop", "Jazz", "Electronic", "Dangdut", "Classical")
     val ctx = LocalContext.current
@@ -1928,79 +1988,185 @@ internal fun OnboardingScreen(
         return
     }
 
-    LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        if (onCancel != null) item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onCancel) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
-                BrandHeader("Personalize", "Choose music you love to shape For You")
+    // Page 2 is the artist grid; ask for suggestions the moment genres are known.
+    LaunchedEffect(page, genres) {
+        if (page == 1) onSuggestArtists(genres)
+    }
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 20.dp)) {
+        Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onCancel != null) IconButton(onClick = onCancel) {
+                Icon(Icons.Rounded.ArrowBack, contentDescription = "Back")
             }
-        } else item { BrandHeader("Make it yours", "Choose music you love to shape For You") }
-        item { Text("Gender · optional", style = MaterialTheme.typography.titleSmall) }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Woman", "Man", "Non-binary", "Prefer not to say").forEach { value ->
-                    Chip(value, gender == value, onClick = { gender = if (gender == value) "" else value })
+            Spacer(Modifier.weight(1f))
+            Text("${page + 1}/3", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Spacer(Modifier.height(4.dp))
+        // Progress dots: the whole flow is visible, so a page never feels like a dead end.
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            repeat(3) { i ->
+                Box(
+                    Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(
+                            if (i <= page) MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f),
+                        ),
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
+        Box(Modifier.weight(1f)) {
+            when (page) {
+                0 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { BrandHeader("Pick genres", "Choose at least one. This shapes For You.") }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            genresAvailable.forEach { value ->
+                                Chip(value, value in genres, onClick = { genres = if (value in genres) genres - value else genres + value })
+                            }
+                        }
+                    }
+                }
+                1 -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { BrandHeader("Pick artists", "Recommended from your genres, or search your own.") }
+                    if (state.artistSuggestions.isNotEmpty()) item {
+                        Text("Recommended", style = MaterialTheme.typography.titleSmall)
+                    }
+                    if (state.artistSuggestions.isNotEmpty()) item {
+                        ArtistGrid(
+                            tracks = state.artistSuggestions,
+                            selected = artists,
+                            onToggle = { name -> artists = if (name in artists) artists - name else artists + name },
+                        )
+                    }
+                    item {
+                        OutlinedTextField(
+                            value = state.artistSearch,
+                            onValueChange = onSearchArtists,
+                            modifier = Modifier.fillMaxWidth(),
+                            singleLine = true,
+                            label = { Text("Search artists") },
+                            leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                        )
+                    }
+                    item {
+                        if (state.artistSearching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                        else if (state.artistSearch.isNotBlank()) ArtistGrid(
+                            tracks = state.artistResults,
+                            selected = artists,
+                            onToggle = { name -> artists = if (name in artists) artists - name else artists + name },
+                        )
+                    }
+                    if (artists.isNotEmpty()) item {
+                        Text("Selected: ${artists.joinToString(", ")}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    item { BrandHeader("About you", "Optional. Skipping changes nothing.") }
+                    item { Text("Gender · optional", style = MaterialTheme.typography.titleSmall) }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Woman", "Man", "Non-binary", "Prefer not to say").forEach { value ->
+                                Chip(value, gender == value, onClick = { gender = if (gender == value) "" else value })
+                            }
+                        }
+                    }
+                    item { Text("Age range · optional", style = MaterialTheme.typography.titleSmall) }
+                    item {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("Under 18", "18–24", "25–34", "35–44", "45–54", "55+").forEach { value ->
+                                Chip(value, age == value, onClick = { age = if (age == value) "" else value })
+                            }
+                        }
+                    }
+                    item {
+                        Text(
+                            "Genres and artists drive recommendations. Gender and age stay on this device and are never sent to YouTube Music, which has no such parameter.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
         }
-        item { Text("Age range · optional", style = MaterialTheme.typography.titleSmall) }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("Under 18", "18–24", "25–34", "35–44", "45–54", "55+").forEach { value ->
-                    Chip(value, age == value, onClick = { age = if (age == value) "" else value })
-                }
-            }
-        }
-        item { Text("Pick genres · choose at least one", style = MaterialTheme.typography.titleSmall) }
-        item {
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                genresAvailable.forEach { value ->
-                    Chip(value, value in genres, onClick = { genres = if (value in genres) genres - value else genres + value })
-                }
-            }
-        }
-        item { Text("Favorite artists · choose at least one", style = MaterialTheme.typography.titleSmall) }
-        item {
-            OutlinedTextField(
-                value = state.artistSearch,
-                onValueChange = onSearchArtists,
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                label = { Text("Search artists") },
-                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-            )
-        }
-        item {
-            if (state.artistSearching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-            else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                state.artistResults.forEach { track ->
-                    val name = track.artist.ifBlank { track.title }
-                    Chip(name, name in artists, onClick = { artists = if (name in artists) artists - name else artists + name })
-                }
-            }
-        }
-        if (artists.isNotEmpty()) item { Text("Selected: ${artists.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
-        item {
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+        Row(Modifier.fillMaxWidth().padding(vertical = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (page > 0) OutlinedButton(onClick = { page -= 1 }, modifier = Modifier.weight(1f)) { Text("Back") }
             Button(
                 onClick = {
-                    if (genres.isEmpty() || artists.isEmpty()) error = "Choose at least one genre and one artist."
-                    else onSave(dev.loom.core.MusicProfile(gender.ifBlank { null }, age.ifBlank { null }, genres, artists))
+                    when (page) {
+                        0 -> if (genres.isEmpty()) error = "Pick at least one genre." else { error = null; page = 1 }
+                        1 -> if (artists.isEmpty()) error = "Pick at least one artist." else { error = null; page = 2 }
+                        else -> onSave(dev.loom.core.MusicProfile(gender.ifBlank { null }, age.ifBlank { null }, genres, artists))
+                    }
                 },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Continue") }
+                modifier = Modifier.weight(if (page > 0) 1f else 2f),
+            ) { Text(if (page < 2) "Continue" else "Finish") }
         }
-        item { Text("Profile stays on this device. You can edit it in Settings → Personalize.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+/** Artist chips with artwork: a wall of names reads as a list, covers read as artists. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ArtistGrid(tracks: List<Track>, selected: List<String>, onToggle: (String) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        tracks.forEach { track ->
+            val name = track.artist.ifBlank { track.title }
+            if (name.isBlank()) return@forEach
+            val on = name in selected
+            Column(
+                Modifier
+                    .width(88.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .clickable { onToggle(name) }
+                    .padding(4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                Box(
+                    Modifier
+                        .size(72.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (track.art.isNotBlank()) AsyncImage(
+                        model = track.art,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    ) else Icon(Icons.Rounded.Person, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (on) Box(
+                        Modifier.fillMaxSize().background(MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                        contentAlignment = Alignment.Center,
+                    ) { Icon(Icons.Rounded.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.onPrimary) }
+                }
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    name,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    color = if (on) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState) {
     if (state.editingProfile) {
-        OnboardingScreen(state, vm::searchArtists, vm::saveProfile, vm::cancelProfileEdit)
+        OnboardingScreen(state, vm::searchArtists, vm::saveProfile, vm::cancelProfileEdit, vm::loadArtistSuggestions)
         return
     }
     var resetProfile by remember { mutableStateOf(false) }
+    var tab by rememberSaveable { mutableIntStateOf(0) }
     if (resetProfile) AlertDialog(
         onDismissRequest = { resetProfile = false },
         title = { Text("Reset music profile?") },
@@ -2008,106 +2174,179 @@ private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState)
         confirmButton = { TextButton(onClick = { vm.restartOnboarding(); resetProfile = false }) { Text("Reset profile") } },
         dismissButton = { TextButton(onClick = { resetProfile = false }) { Text("Cancel") } },
     )
-    LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 190.dp)) {
-        item { BrandHeader("Settings", "Theme and playback") }
-        item { Caption("Personalize") }
-        item {
+    Column(Modifier.fillMaxSize()) {
+        BrandHeader("Settings", "Personalize, display and playback")
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = 20.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(listOf("Personalize", "Display", "Playback")) { label ->
+                val i = listOf("Personalize", "Display", "Playback").indexOf(label)
+                Chip(label, tab == i, onClick = { tab = i })
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        LazyColumn(contentPadding = PaddingValues(bottom = 190.dp)) {
+            when (tab) {
+                0 -> {
+                    item { Caption("Music preferences") }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.editProfile() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Genres and artists", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${state.profile.genres.size} genres · ${state.profile.artists.size} artists · stored on this device",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Edit personalization")
+                        }
+                    }
+                    item {
+                        TextButton(onClick = { resetProfile = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                            Text("Restart profile setup")
+                        }
+                    }
+                }
+                1 -> {
+                    item { Caption("Accent") }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Palette.entries.forEach { p ->
+                                val sel = theme.palette == p && theme.customSeed == null
+                                Box(
+                                    Modifier
+                                        .size(if (sel) 42.dp else 34.dp)
+                                        .clip(RoundedCornerShape(50))
+                                        .background(p.color())
+                                        .clickable { vm.setPalette(p) },
+                                )
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(22.dp)) }
+                    item { Caption("Mode") }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Mode.entries.forEach { m ->
+                                Chip(m.name.lowercase().replaceFirstChar { it.uppercase() }, theme.mode == m, onClick = { vm.setMode(m) })
+                            }
+                        }
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                    item { Caption("Floating island") }
+                    item { IslandSwitch(vm) }
+                }
+                else -> {
+                    item { Caption("Audio quality") }
+                    item { QualityPicker(state.audioQuality, vm::setAudioQuality) }
+                    item { Spacer(Modifier.height(20.dp)) }
+                    item { Caption("Equalizer") }
+                    item {
+                        Row(
+                            Modifier.fillMaxWidth().clickable { vm.openEq() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Faders and presets", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "${state.eq} · ${dev.loom.player.Eq.bands.size} bands",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(Icons.Rounded.ChevronRight, contentDescription = "Open equalizer")
+                        }
+                    }
+                    item { Spacer(Modifier.height(24.dp)) }
+                    item {
+                        Text(
+                            "Spotify tracks are matched to the same recording on YouTube Music and play in full; " +
+                                "the 30-second preview is only the fallback when no match is found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IslandSwitch(vm: LoomViewModel) {
+    val ctx = LocalContext.current
+    val granted = remember { android.provider.Settings.canDrawOverlays(ctx) }
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("Show over other apps", style = MaterialTheme.typography.titleSmall)
+            Text(
+                if (granted) "Granted. Tap the island to open lyrics."
+                else "Needs the draw-over-apps permission.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Switch(
+            checked = vm.islandOn && granted,
+            onCheckedChange = { on ->
+                if (granted) {
+                    vm.islandOn = on
+                } else {
+                    // Only the system can grant this; send the user to the right page.
+                    runCatching {
+                        ctx.startActivity(
+                            android.content.Intent(
+                                android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                android.net.Uri.parse("package:" + ctx.packageName),
+                            )
+                        )
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** Quality cap in kbps. 0 keeps whatever the provider considers best. */
+@Composable
+private fun QualityPicker(selected: Int, onPick: (Int) -> Unit) {
+    val options = listOf(0 to "Auto", 128 to "128 kbps", 192 to "192 kbps", 256 to "256 kbps", 320 to "320 kbps")
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        options.forEach { (kbps, label) ->
             Row(
-                Modifier.fillMaxWidth().clickable { vm.editProfile() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onPick(kbps) }
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                RadioButton(selected = selected == kbps, onClick = { onPick(kbps) })
+                Spacer(Modifier.width(8.dp))
                 Column(Modifier.weight(1f)) {
-                    Text("Music preferences", style = MaterialTheme.typography.titleSmall)
-                    Text("${state.profile.genres.size} genres · ${state.profile.artists.size} artists · stored on this device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Icon(Icons.Rounded.ChevronRight, contentDescription = "Edit personalization")
-            }
-        }
-        item {
-            TextButton(onClick = { resetProfile = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
-                Text("Restart profile setup")
-            }
-        }
-        item { Spacer(Modifier.height(14.dp)) }
-        item { Caption("Accent") }
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Palette.entries.forEach { p ->
-                    val sel = theme.palette == p && theme.customSeed == null
-                    Box(
-                        Modifier
-                            .size(if (sel) 42.dp else 34.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(p.color())
-                            .clickable { vm.setPalette(p) },
-                    )
-                }
-            }
-        }
-        item { Spacer(Modifier.height(22.dp)) }
-        item { Caption("Mode") }
-        item {
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Mode.entries.forEach { m ->
-                    Chip(m.name.lowercase().replaceFirstChar { it.uppercase() }, theme.mode == m, onClick = {
-                        vm.setMode(m)
-                    })
-                }
-            }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
-        item { Caption("Floating island") }
-        item {
-            val ctx = LocalContext.current
-            val granted = remember { android.provider.Settings.canDrawOverlays(ctx) }
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Show over other apps", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        if (granted) "Granted. Tap the island to open lyrics."
-                        else "Needs the draw-over-apps permission.",
+                    Text(label, style = MaterialTheme.typography.bodyLarge)
+                    if (kbps == 0) Text(
+                        "Highest the provider offers",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Switch(
-                    checked = vm.islandOn && granted,
-                    onCheckedChange = { on ->
-                        if (granted) {
-                            vm.islandOn = on
-                        } else {
-                            // Only the system can grant this; send the user to the right page.
-                            runCatching {
-                                ctx.startActivity(
-                                    android.content.Intent(
-                                        android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                        android.net.Uri.parse("package:" + ctx.packageName),
-                                    )
-                                )
-                            }
-                        }
-                    },
-                )
             }
-        }
-        item { Spacer(Modifier.height(24.dp)) }
-        item {
-            Text(
-                "Spotify tracks are matched to the same recording on YouTube Music and play in full; " +
-                    "the 30-second preview is only the fallback when no match is found.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = 20.dp),
-            )
         }
     }
 }
@@ -2129,12 +2368,6 @@ private fun sizeText(b: Long): String = when {
     b >= 1_048_576 -> String.format(java.util.Locale.US, "%.1f MB", b / 1048576.0)
     b >= 1024 -> "${b / 1024} KB"
     else -> "$b B"
-}
-
-/** Cycles the equalizer presets; the player's old dialog listed them, a menu row needs one tap. */
-private fun nextEq(current: String): String {
-    val all = dev.loom.player.Eq.names
-    return all[(all.indexOf(current).coerceAtLeast(0) + 1) % all.size]
 }
 
 @Composable

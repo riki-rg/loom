@@ -94,7 +94,6 @@ fun NowPlayingSheet(
     eq: String,
     onShuffle: () -> Unit,
     onRepeat: () -> Unit,
-    onEq: (String) -> Unit,
     onLyrics: () -> Unit,
     onClose: () -> Unit,
     onToggle: () -> Unit,
@@ -110,7 +109,6 @@ fun NowPlayingSheet(
 ) {
     val t = state.current ?: return
     var picker by remember { mutableStateOf(false) }
-    var eqPicker by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -277,29 +275,6 @@ fun NowPlayingSheet(
         }
     }
 
-    if (eqPicker) {
-        AlertDialog(
-            onDismissRequest = { eqPicker = false },
-            title = { Text("Equalizer") },
-            text = {
-                Column {
-                    dev.loom.player.Eq.names.forEach { name ->
-                        Text(
-                            name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = if (name == eq) MaterialTheme.colorScheme.primary
-                            else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onEq(name); eqPicker = false }
-                                .padding(vertical = 12.dp),
-                        )
-                    }
-                }
-            },
-            confirmButton = { TextButton(onClick = { eqPicker = false }) { Text("Done") } },
-        )
-    }
 
     if (picker) {
         AlertDialog(
