@@ -117,8 +117,8 @@ class IslandOverlay(
         Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
-        val endW = dp(minOf(340, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
-        val endH = dp(132)
+        val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
+        val endH = dp(IslandSpec.EXPANDED_HEIGHT_DP)
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 280
             interpolator = DecelerateInterpolator()
@@ -135,6 +135,8 @@ class IslandOverlay(
         push()
     }
 
+    internal fun isSwipeUp(deltaY: Float): Boolean = deltaY > dp(28)
+
     private fun collapse() {
         if (!expanded) return
         expanded = false
@@ -148,8 +150,8 @@ class IslandOverlay(
         if (playing) Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
-        val endW = dp(minOf(190, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
-        val endH = dp(52)
+        val endW = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
+        val endH = dp(IslandSpec.COMPACT_HEIGHT_DP)
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 300
             interpolator = DecelerateInterpolator()
@@ -209,20 +211,31 @@ class IslandOverlay(
             gravity = Gravity.CENTER_VERTICAL
             background = capsuleBackground(26f)
             setPadding(dp(8), 0, dp(8), 0)
-            setOnTouchListener { _, event ->
-                if (expanded && event.action == android.view.MotionEvent.ACTION_DOWN) {
-                    lastInteraction = android.os.SystemClock.uptimeMillis()
+            var downY = 0f
+            setOnTouchListener { view, event ->
+                when (event.actionMasked) {
+                    android.view.MotionEvent.ACTION_DOWN -> {
+                        downY = event.rawY
+                        if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_UP -> {
+                        val swipe = isSwipeUp(downY - event.rawY)
+                        if (expanded && swipe) collapse() else view.performClick()
+                        true
+                    }
+                    android.view.MotionEvent.ACTION_CANCEL -> true
+                    else -> expanded
                 }
-                false
             }
             setOnClickListener { if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis() else expand() }
         }
         root = capsule
         buildContent(capsule, false)
         val screenDp = ctx.resources.configuration.screenWidthDp
-        val width = dp(minOf(190, IslandSpec.maxWidthDp(screenDp)))
+        val width = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(screenDp)))
         val lp = WindowManager.LayoutParams(
-            width, dp(52),
+            width, dp(IslandSpec.COMPACT_HEIGHT_DP),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
@@ -230,7 +243,7 @@ class IslandOverlay(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            // Camera-aligned: anchor the compact capsule at the physical top, not below the clock.
+            // Camera-aligned: anchor at the physical top, not below the status bar.
             y = dp(IslandSpec.TOP_DP)
         }
         runCatching { wm.addView(capsule, lp) }.onFailure { root = null; return }
@@ -240,12 +253,12 @@ class IslandOverlay(
     private fun buildContent(capsule: LinearLayout, large: Boolean) {
         capsule.orientation = LinearLayout.HORIZONTAL
         capsule.gravity = Gravity.CENTER_VERTICAL
-        capsule.setPadding(dp(if (large) 12 else 8), dp(if (large) 10 else 0), dp(if (large) 12 else 8), dp(if (large) 10 else 0))
+        capsule.setPadding(dp(if (large) 10 else 6), dp(if (large) 6 else 0), dp(if (large) 10 else 6), dp(if (large) 6 else 0))
         val discView = DiscView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(if (large) 42 else 30), dp(if (large) 42 else 30))
+            layoutParams = LinearLayout.LayoutParams(dp(if (large) 34 else 24), dp(if (large) 34 else 24))
         }
         capsule.addView(discView)
-        capsule.addView(spacer(dp(8)))
+        capsule.addView(spacer(dp(if (large) 6 else 4)))
 
         val text = LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
@@ -280,8 +293,8 @@ class IslandOverlay(
         }
         capsule.addView(text)
         if (large) {
-            val barsView = BarsView(ctx).apply { layoutParams = LinearLayout.LayoutParams(dp(28), dp(16)) }
-            capsule.addView(spacer(dp(8))); capsule.addView(barsView)
+            val barsView = BarsView(ctx).apply { layoutParams = LinearLayout.LayoutParams(dp(22), dp(13)) }
+            capsule.addView(spacer(dp(6))); capsule.addView(barsView)
             bars = barsView
         } else {
             bars = null

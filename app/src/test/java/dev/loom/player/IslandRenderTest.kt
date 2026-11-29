@@ -41,19 +41,16 @@ class IslandRenderTest {
             val view = overlay.root
             assertNotNull("no view at ${widthDp}dp", view)
             view!!
-            // Detach from the window but keep the view: hide() drops the reference, and a view
-            // with no parent draws nothing to the bitmap.
-            overlay.detachForTest()
-
             val density = ctx.resources.displayMetrics.density
             val screenPx = (widthDp * density).toInt()
             val capPx = (IslandSpec.maxWidthDp(widthDp) * density).toInt()
-            val heightPx = (IslandSpec.HEIGHT_DP * density).toInt()
+            val heightPx = (IslandSpec.COMPACT_HEIGHT_DP * density).toInt()
             view.measure(
                 android.view.View.MeasureSpec.makeMeasureSpec(capPx, android.view.View.MeasureSpec.EXACTLY),
                 android.view.View.MeasureSpec.makeMeasureSpec(heightPx, android.view.View.MeasureSpec.EXACTLY),
             )
             view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+            overlay.detachForTest()
 
             // The capsule must never be wider than the screen it floats on.
             assert(view.measuredWidth <= screenPx) {
@@ -101,7 +98,13 @@ class IslandRenderTest {
             out2.outputStream().use { expanded.compress(Bitmap.CompressFormat.PNG, 100, it) }
             println("ISLAND expanded ${widthDp}dp -> ${out2.absolutePath} ${expanded.width}x${expanded.height}")
             if (widthDp == 360) {
-                // Playing state keeps the timeout tick alive; after no input, mode two must fold.
+                // The gesture threshold is shared by the listener and this assertion.
+                assert(overlay.isSwipeUp(29f * density)) { "upward swipe threshold ignored" }
+                assert(!overlay.isSwipeUp(20f * density)) { "small movement treated as swipe" }
+
+                view.performClick()
+                org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                    .idleFor(java.time.Duration.ofMillis(350))
                 org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
                     .idleFor(java.time.Duration.ofMillis(5_500))
                 assert(view.layoutParams.height == heightPx) { "expanded island did not auto-collapse" }

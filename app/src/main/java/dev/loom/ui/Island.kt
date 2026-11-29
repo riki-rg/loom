@@ -21,10 +21,13 @@ object IslandSpec {
     fun maxWidthDp(screenWidthDp: Int): Int =
         minOf(MAX_W_DP, (screenWidthDp - 2 * EDGE_DP).coerceAtLeast(200))
     const val HEIGHT_DP = 52
-    const val ART_DP = 36
+    const val COMPACT_WIDTH_DP = 152
+    const val EXPANDED_WIDTH_DP = 300
+    const val COMPACT_HEIGHT_DP = 40
+    const val EXPANDED_HEIGHT_DP = 108
+    const val TOP_DP = 1
     const val RADIUS_DP = 26
     const val PAD_DP = 8
-    const val TOP_DP = 6
 
     fun clock(ms: Long): String {
         if (ms <= 0) return "0:00"

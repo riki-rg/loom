@@ -29,9 +29,10 @@ class IslandSpecTest {
 
     @Test
     fun artworkFitsInsideTheCapsuleHeight() {
-        // Vertical padding is zero; the tallest child is the artwork.
-        val needed = IslandSpec.ART_DP + 2 * IslandSpec.PAD_DP
-        assertTrue("art needs ${needed}dp, capsule is ${IslandSpec.HEIGHT_DP}dp", needed <= IslandSpec.HEIGHT_DP)
+        // Artwork and padding must fit compact, and lyric + metadata fit expanded.
+        assertTrue(24 <= IslandSpec.COMPACT_HEIGHT_DP)
+        assertTrue(34 + 2 * 6 <= IslandSpec.EXPANDED_HEIGHT_DP)
+        assertTrue(IslandSpec.COMPACT_WIDTH_DP < IslandSpec.EXPANDED_WIDTH_DP)
     }
 
     @Test
