@@ -35,7 +35,7 @@ class IslandRenderTest {
             val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
             ShadowSettings.setCanDrawOverlays(true)
 
-            val overlay = IslandOverlay(ctx) { 83_000L to 214_000L }
+            val overlay = IslandOverlay(ctx, live = { 83_000L to 214_000L })
             overlay.show(track, true, 83_000L, 214_000L)
             overlay.updateLyrics(listOf(dev.loom.core.LyricLine(80.0, "Ku ingin kau tahu")))
             val view = overlay.root
@@ -79,7 +79,11 @@ class IslandRenderTest {
                 else -> emptyList()
             }
             println("EXPANDED ${widthDp}: ${texts(view)} size=${view.width}x${view.height}")
-            assert(texts(view).contains("Ku ingin kau tahu")) { "expanded mode omitted the live lyric" }
+            val expandedTexts = texts(view)
+            assert(expandedTexts.contains(track.title)) { "expanded mode omitted the title: $expandedTexts" }
+            assert(expandedTexts.contains(track.artist)) { "expanded mode omitted the artist: $expandedTexts" }
+            assert(expandedTexts.contains("01.23")) { "expanded mode omitted the elapsed time: $expandedTexts" }
+            assert(expandedTexts.contains("03.34")) { "expanded mode omitted the total time: $expandedTexts" }
             val expandedWidth = view.layoutParams.width
             val expandedHeight = view.layoutParams.height
             assert(expandedWidth > capPx / 2) { "expanded island did not widen at ${widthDp}dp: $expandedWidth" }
@@ -111,5 +115,35 @@ class IslandRenderTest {
             }
             overlay.hide()
         }
+    }
+
+    /** Renders the expanded panel so the layout can be compared against the reference. */
+    @Test
+    fun expandedPanelRender() {
+        RuntimeEnvironment.setQualifiers("w411dp-h800dp-xhdpi")
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        ShadowSettings.setCanDrawOverlays(true)
+        val overlay = IslandOverlay(ctx, live = { 74_000L to 179_000L }, modeOf = { 0 })
+        overlay.show(track, true, 74_000L, 179_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val view = overlay.root!!
+        val d = ctx.resources.displayMetrics.density
+        val w = (IslandSpec.EXPANDED_WIDTH_DP * d).toInt()
+        val h = (IslandSpec.EXPANDED_HEIGHT_DP * d).toInt()
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, view.measuredWidth, view.measuredHeight)
+        overlay.detachForTest()
+        val bmp = Bitmap.createBitmap(view.measuredWidth, view.measuredHeight, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        // A stand-in for the blurred cover behind the frosted card.
+        canvas.drawColor(android.graphics.Color.rgb(96, 74, 120))
+        view.draw(canvas)
+        val out = File("build/screenshots").apply { mkdirs() }.resolve("island-expanded.png")
+        out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        println("WROTE " + out.absolutePath + " " + view.measuredWidth + "x" + view.measuredHeight)
     }
 }

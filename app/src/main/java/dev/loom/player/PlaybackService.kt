@@ -93,10 +93,20 @@ class PlaybackService : MediaSessionService() {
             island?.hide()
             return
         }
-        val overlay = island ?: IslandOverlay(this) {
-            (session?.player?.currentPosition ?: 0L).coerceAtLeast(0L) to
-                (session?.player?.duration ?: 0L).coerceAtLeast(0L)
-        }.also { island = it }
+        val overlay = island ?: IslandOverlay(
+            this,
+            live = {
+                (session?.player?.currentPosition ?: 0L).coerceAtLeast(0L) to
+                    (session?.player?.duration ?: 0L).coerceAtLeast(0L)
+            },
+            modeOf = {
+                when (session?.player?.repeatMode) {
+                    androidx.media3.common.Player.REPEAT_MODE_ALL -> 1
+                    androidx.media3.common.Player.REPEAT_MODE_ONE -> 2
+                    else -> 0
+                }
+            },
+        ).also { island = it }
         val item = p.currentMediaItem
         if (item == null) {
             overlay.hide()
@@ -237,6 +247,19 @@ class PlaybackService : MediaSessionService() {
                 ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
                 ACTION_NEXT -> p.seekToNextMediaItem()
                 ACTION_PREV -> p.seekToPreviousMediaItem()
+                // Tapping the active mode turns it off, the way the in-app buttons behave.
+                ACTION_REPEAT_ALL -> p.repeatMode =
+                    if (p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ALL) {
+                        androidx.media3.common.Player.REPEAT_MODE_OFF
+                    } else {
+                        androidx.media3.common.Player.REPEAT_MODE_ALL
+                    }
+                ACTION_REPEAT_ONE -> p.repeatMode =
+                    if (p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ONE) {
+                        androidx.media3.common.Player.REPEAT_MODE_OFF
+                    } else {
+                        androidx.media3.common.Player.REPEAT_MODE_ONE
+                    }
                 // Loom left the foreground: no player event fires, so the island has to be asked.
                 ACTION_REFRESH -> syncIsland()
             }
@@ -264,6 +287,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_TOGGLE = "dev.loom.TOGGLE"
         const val ACTION_NEXT = "dev.loom.NEXT"
         const val ACTION_PREV = "dev.loom.PREV"
+        const val ACTION_REPEAT_ALL = "dev.loom.REPEAT_ALL"
+        const val ACTION_REPEAT_ONE = "dev.loom.REPEAT_ONE"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
 
         /** Grace period after a pause before the island leaves the screen. */
