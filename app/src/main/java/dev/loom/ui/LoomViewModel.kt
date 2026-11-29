@@ -34,6 +34,12 @@ private fun Throwable.short(): String =
     (message ?: "something went wrong").lineSequence().first().take(120)
 
 /** Bottom navigation, in display order. */
+/**
+ * Repeat lives in the player, and ExoPlayer has a mode for each case: ALL loops the queue, ONE
+ * loops the track. Keeping all three in one enum means the two buttons cannot disagree.
+ */
+enum class RepeatMode { OFF, ALL, ONE }
+
 enum class Tab(val label: String) {
     PLAYLIST("Playlist"),
     FOR_YOU("For You"),
@@ -124,7 +130,7 @@ data class UiState(
     val eqOpen: Boolean = false,
     val openPlayer: Boolean = false,
     val shuffle: Boolean = false,
-    val repeat: Boolean = false,
+    val repeat: RepeatMode = RepeatMode.OFF,
     val loading: Boolean = false,
     val error: String? = null,
     val shelves: List<Shelf> = emptyList(),
@@ -146,6 +152,10 @@ data class UiState(
     val index: Int = -1,
     val playing: Boolean = false,
     val resolving: Boolean = false,
+    /** Waveform peaks for the current track, 0..1; null until decoded (or when it cannot be). */
+    val peaks: FloatArray? = null,
+    /** Accent borrowed from the current artwork, so the waveform matches the poster. */
+    val artAccent: Int? = null,
 ) {
     val current: Track? get() = queue.getOrNull(index)
     /** The detail page for the tab currently shown, if any. */
@@ -261,7 +271,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     var onEqGains: ((IntArray) -> Unit)? = null
 
     /** Wired by Playback; ExoPlayer owns repeat and shuffle so it can loop without ending. */
-    var onRepeat: ((Boolean) -> Unit)? = null
+    var onRepeat: ((RepeatMode) -> Unit)? = null
     var onShuffle: ((Boolean) -> Unit)? = null
 
     init {
@@ -690,6 +700,9 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun downloadTrack(t: Track, playlist: String? = null, startMs: Long = 0, endMs: Long = 0) {
         if (_state.value.downloading != null) return
+        // A cancel from an earlier queue leaves the flag set; a fresh download must clear it or
+        // it would abort on the first chunk.
+        Downloads.cancelled = false
         _state.value = _state.value.copy(downloading = t.title, downloadProgress = 0f)
         viewModelScope.launch {
             val res = runCatching {
@@ -704,7 +717,10 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
                 downloadProgress = null,
                 downloadSample = null,
                 downloads = Downloads.all(app),
-                error = res.exceptionOrNull()?.let { "Gagal mengunduh: " + it.short() },
+                // Cancelling is not a failure: the user asked for it.
+                error = res.exceptionOrNull()
+                    ?.takeIf { it !is java.util.concurrent.CancellationException }
+                    ?.let { "Gagal mengunduh: " + it.short() },
             )
         }
     }
@@ -743,6 +759,16 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     fun removeDownloadFile(d: dev.loom.core.Downloaded) {
         Downloads.remove(app, d.uri)
         refreshDownloads()
+    }
+
+    /**
+     * Stops the queue. The flag is read inside the download loop, so the file being written is
+     * abandoned within one chunk and nothing half-finished is published to MediaStore.
+     */
+    fun cancelDownload() {
+        Downloads.cancel()
+        dev.loom.player.DownloadService.stop(app)
+        _state.value = _state.value.copy(downloading = null, downloadProgress = null, downloadSample = null)
     }
 
     /** Wired by Playback: hands a downloaded file to the player. */
@@ -950,9 +976,19 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun toggleRepeat() {
-        val on = !_state.value.repeat
-        _state.value = _state.value.copy(repeat = on)
-        onRepeat?.invoke(on)
+        // Tapping the active mode turns it off, the way every player behaves.
+        val mode = when (_state.value.repeat) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        setRepeatMode(mode)
+    }
+
+    /** The two repeat buttons each toggle their own mode, so the pair cannot drift. */
+    fun setRepeatMode(mode: RepeatMode) {
+        _state.value = _state.value.copy(repeat = mode)
+        onRepeat?.invoke(mode)
     }
 
     /** Push the stored repeat/shuffle state into a freshly created player. */
@@ -960,6 +996,58 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         onRepeat?.invoke(_state.value.repeat)
         onShuffle?.invoke(_state.value.shuffle)
         onEqGains?.invoke(_state.value.eqGains.toIntArray())
+    }
+
+    /** Wired by Playback: returns the URL and headers that actually play, for the waveform. */
+    var streamSource: ((String) -> Pair<String, Map<String, String>>?)? = null
+
+    private var peaksJob: kotlinx.coroutines.Job? = null
+    private var peaksTrackId: String? = null
+
+    /**
+     * Decodes the waveform for whatever is playing, once per track. Only downloaded tracks have
+     * the local file this needs, so a streamed track simply keeps the flat bars.
+     */
+    fun loadPeaks(t: Track?) {
+        if (t == null) {
+            peaksJob?.cancel()
+            peaksTrackId = null
+            _state.value = _state.value.copy(peaks = null, artAccent = null)
+            return
+        }
+        val key = "${t.source.name}:${t.id}"
+        if (peaksTrackId == key) return
+        peaksJob?.cancel()
+        // A cached shape is instant, so the bar is correct on the very first frame.
+        dev.loom.player.Waveform.cached(key)?.let {
+            peaksTrackId = key
+            _state.value = _state.value.copy(peaks = it)
+            return
+        }
+        peaksTrackId = key
+        // The accent belongs to this track: leaving the previous one's colour would tint the new
+        // waveform until its own cover decodes.
+        _state.value = _state.value.copy(peaks = null, artAccent = null)
+        peaksJob = viewModelScope.launch {
+            // A downloaded copy is decoded as-is; otherwise only the head of the stream is pulled,
+            // so a track does not have to be downloaded to get its shape.
+            val src = withContext(Dispatchers.IO) {
+                Downloads.localFile(app, t)?.let { dev.loom.player.Waveform.Source.Local(it) }
+                    ?: streamSource?.invoke(t.id)?.let { (url, headers) ->
+                        dev.loom.player.Waveform.Source.Url(url, headers["User-Agent"].orEmpty())
+                    }
+            } ?: return@launch
+            val peaks = withContext(Dispatchers.IO) { dev.loom.player.Waveform.peaks(src, key, app) }
+            // The user may have skipped while decoding; a stale shape is worse than none.
+            if (peaksTrackId == key) _state.value = _state.value.copy(peaks = peaks)
+        }
+    }
+
+    /** Called when the artwork has been decoded, so the waveform borrows its colour. */
+    fun setArtAccent(color: Int?) {
+        if (color != null && _state.value.artAccent != color) {
+            _state.value = _state.value.copy(artAccent = color)
+        }
     }
 
     /** Fired by the player whenever it actually starts or stops producing audio. */

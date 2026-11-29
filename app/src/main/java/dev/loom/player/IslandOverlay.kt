@@ -186,6 +186,9 @@ class IslandOverlay(
         params = null
         // Without this the queued tick kept writing into detached views.
         track = null
+        // A capsule hidden while expanded would come back unclickable: the click handler would
+        // see expanded == true and only refresh the timer, while collapse() has no root to act on.
+        expanded = false
     }
 
     private fun push() {

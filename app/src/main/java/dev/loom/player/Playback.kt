@@ -37,12 +37,18 @@ object Playback {
     }
 
     /**
-     * Repeat-one and shuffle belong to the player, not to the ViewModel's end-of-track handler.
+     * Repeat and shuffle belong to the player, not to the ViewModel's end-of-track handler.
      * Looping here means ExoPlayer never reports STATE_ENDED, so a repeating track cannot stall
      * on a finished player and then jump when play is pressed again.
+     *
+     * ALL maps to the queue loop, ONE to the track loop; OFF is neither.
      */
-    fun setRepeat(on: Boolean) {
-        controller?.repeatMode = if (on) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    fun setRepeat(mode: dev.loom.ui.RepeatMode) {
+        controller?.repeatMode = when (mode) {
+            dev.loom.ui.RepeatMode.OFF -> Player.REPEAT_MODE_OFF
+            dev.loom.ui.RepeatMode.ALL -> Player.REPEAT_MODE_ALL
+            dev.loom.ui.RepeatMode.ONE -> Player.REPEAT_MODE_ONE
+        }
     }
 
     fun setShuffle(on: Boolean) {
@@ -105,6 +111,7 @@ object Playback {
             queueProvider = { vm.state.value.queue }
             vm.onPlayFile = ::playFile
             vm.onRepeat = { Playback.setRepeat(it) }
+            vm.streamSource = { id -> PlaybackService.streamSource(id) }
             vm.onShuffle = { Playback.setShuffle(it) }
             // Apply whatever the user had set before this controller was ready.
             vm.reapplyModes()

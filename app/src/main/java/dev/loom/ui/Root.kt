@@ -164,6 +164,12 @@ fun Root(vm: LoomViewModel) {
         if (state.openPlayer || state.lyricsFull) vm.loadLyrics()
     }
 
+    // The waveform belongs to the current track, so decode it whenever that changes and the
+    // player is on screen. Cheap when cached, backgrounded when not.
+    LaunchedEffect(state.current?.id, state.openPlayer, state.playing) {
+        if (state.openPlayer) vm.loadPeaks(state.current)
+    }
+
     // Hardware back must unwind the same stack the UI shows, in this order: lyrics page,
     // player sheet, detail page, and only then leave the app.
     BackHandler(enabled = state.lyricsFull) { vm.closeLyrics() }
@@ -267,6 +273,7 @@ fun Root(vm: LoomViewModel) {
                                     vm::closeImport,
                                     vm::playFile,
                                     vm::removeDownloadFile,
+                                    vm::cancelDownload,
                                 )
                             }
                             Tab.SEARCH -> SearchScreen(
@@ -342,7 +349,10 @@ fun Root(vm: LoomViewModel) {
                 repeat = state.repeat,
                 eq = state.eq,
                 onShuffle = vm::toggleShuffle,
-                onRepeat = vm::toggleRepeat,
+                onRepeatMode = vm::setRepeatMode,
+                // The waveform borrows the cover's colour. The URL travels with the bitmap so a
+                // load that finishes after a skip is filed under the cover it actually belongs to.
+                onArtReady = { url, bmp -> vm.setArtAccent(ArtAccent.of(url, bmp)) },
                 onLyrics = vm::openLyrics,
                 onClose = vm::closePlayer,
                 onToggle = vm::togglePlay,
@@ -403,10 +413,17 @@ fun Root(vm: LoomViewModel) {
                 // Only when the sheet was opened from the player: the extras act on playback.
                 player = if (state.openPlayer) PlayerActions(
                     shuffle = state.shuffle,
-                    repeat = state.repeat,
+                    repeat = state.repeat != dev.loom.ui.RepeatMode.OFF,
                     eq = state.eq,
                     onShuffle = { vm.toggleShuffle() },
-                    onRepeat = { vm.toggleRepeat() },
+                    // A labelled on/off row must not cycle through ALL->ONE, which leaves the
+                    // label saying "aktif" while the tap appears to do nothing.
+                    onRepeat = {
+                        vm.setRepeatMode(
+                            if (state.repeat == dev.loom.ui.RepeatMode.OFF) dev.loom.ui.RepeatMode.ALL
+                            else dev.loom.ui.RepeatMode.OFF,
+                        )
+                    },
                     onEq = { vm.openEq(); vm.closeMenu() },
                 ) else null,
             )
@@ -815,6 +832,7 @@ private fun QueueScreen(
     onImportClose: () -> Unit,
     onPlayFile: (dev.loom.core.Downloaded) -> Unit,
     onRemoveFile: (dev.loom.core.Downloaded) -> Unit,
+    onCancelDownload: () -> Unit,
 ) {
     var naming by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
@@ -1000,7 +1018,18 @@ private fun QueueScreen(
                     item {
                         val pct = ((state.downloadProgress ?: 0f) * 100).toInt()
                         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
-                            Text(label, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                // Cancelling mid-queue has to be reachable while it runs, not
+                                // only after it finishes.
+                                TextButton(onClick = onCancelDownload) { Text("Batal") }
+                            }
                             Spacer(Modifier.height(8.dp))
                             LinearProgressIndicator(
                                 progress = { state.downloadProgress ?: 0f },
@@ -1506,7 +1535,7 @@ private fun MinuteSecondField(minute: String, second: String, onChange: (String,
 
 /** A file on disk: no track metadata survives a download, so the filename is the title. */
 @Composable
-private fun DownloadedRow(f: dev.loom.core.Downloaded, onPlay: () -> Unit, onRemove: () -> Unit) {
+internal fun DownloadedRow(f: dev.loom.core.Downloaded, onPlay: () -> Unit, onRemove: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()

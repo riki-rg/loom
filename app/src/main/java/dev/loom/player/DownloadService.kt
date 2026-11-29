@@ -42,28 +42,37 @@ class DownloadService : Service() {
         val tracks = parse(raw)
         if (tracks.isEmpty()) return stopNow()
 
+        Downloads.cancelled = false
         startForeground(NOTIF_ID, notification("Menyiapkan unduhan", 0, tracks.size, indeterminate = true))
         job = scope.launch {
             var done = 0
             var sample: Downloads.Sample? = null
             for (t in tracks) {
+                // A cancel between tracks ends the queue here, before another file is opened.
+                if (Downloads.cancelled) break
                 sample = null
                 progress.value = Progress("${done + 1}/${tracks.size} ${t.title}", done, tracks.size, 0f)
                 notify(notification(t.title, done, tracks.size, indeterminate = false, sub = "${done + 1}/${tracks.size}"))
-                runCatching {
+                val ok = runCatching {
                     Downloads.download(
                         applicationContext, t, playlist,
                         onProgress = { p ->
-                            progress.value = Progress(t.title, done, tracks.size, p, sample)
-                            notify(notification(t.title, done, tracks.size, indeterminate = false, sub = "${done + 1}/${tracks.size}", fraction = p, sample = sample))
+                            // A read already in flight can land after the tap; reporting it would
+                            // resurrect the row and the cancel button the user just dismissed.
+                            if (!Downloads.cancelled) {
+                                progress.value = Progress(t.title, done, tracks.size, p, sample)
+                                notify(notification(t.title, done, tracks.size, indeterminate = false, sub = "${done + 1}/${tracks.size}", fraction = p, sample = sample))
+                            }
                         },
                         // One reading per ~400ms: enough for a live bar, cheap enough to ignore.
                         onSample = { s -> sample = s },
                     )
-                }
+                }.isSuccess
+                if (!ok && Downloads.cancelled) break
                 done++
             }
-            progress.value = Progress(null, done, tracks.size, 1f)
+            // A cancelled run reports what actually landed, not a fake 100%.
+            progress.value = Progress(null, done, tracks.size, if (Downloads.cancelled) 0f else 1f)
             finished.value = true
             stopForeground(STOP_FOREGROUND_DETACH)
             stopSelf()
@@ -131,6 +140,7 @@ class DownloadService : Service() {
     }
 
     override fun onDestroy() {
+        job?.cancel()
         scope.cancel()
         super.onDestroy()
     }
@@ -169,6 +179,14 @@ class DownloadService : Service() {
                 .putExtra(EXTRA_TRACKS, arr.toString())
                 .putExtra(EXTRA_PLAYLIST, playlist)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) ctx.startForegroundService(i) else ctx.startService(i)
+        }
+
+        /**
+         * Cancels a running queue. The flag alone would not stop the service's own loop promptly,
+         * and a service left running would keep its notification up.
+         */
+        fun stop(ctx: Context) {
+            ctx.stopService(Intent(ctx, DownloadService::class.java))
         }
 
         private fun parse(raw: String): List<Track> = runCatching {

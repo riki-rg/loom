@@ -22,8 +22,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.onRoot
@@ -323,6 +327,99 @@ class ScreenShotsTest {
                 NumberedTrackRow(i + 1, t, false, onPlay = {}, onLike = {}, onMenu = {}, onRemove = {})
             }
         }
+    }
+
+    /** The rebuilt player: output chip, artwork backdrop, waveform seek, five controls. */
+    @Test
+    fun playerWaveformSheet() {
+        // Peaks are supplied directly: this checks the layout, not the decoder.
+        val peaks = FloatArray(64) { i ->
+            val t = i / 63f
+            (0.35f + 0.55f * kotlin.math.abs(kotlin.math.sin(t * 9f))).coerceIn(0.1f, 1f)
+        }
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                NowPlayingSheet(
+                    state = UiState(
+                        queue = listOf(track),
+                        index = 0,
+                        playing = true,
+                        peaks = peaks,
+                        artAccent = android.graphics.Color.rgb(232, 150, 190),
+                    ),
+                    lyrics = null,
+                    playlists = emptyList(),
+                    positionMs = 74_000,
+                    durationMs = 179_000,
+                    liked = true,
+                    shuffle = false,
+                    repeat = RepeatMode.ALL,
+                    eq = "Flat",
+                    onShuffle = {},
+                    onRepeatMode = {},
+                    onArtReady = { _, _ -> },
+                    onLyrics = {},
+                    onClose = {},
+                    onToggle = {},
+                    onSkip = {},
+                    onSeek = {},
+                    onSeekBy = {},
+                    onLike = {},
+                    onLikeTrack = {},
+                    onPlayTrack = {},
+                    onAddToPlaylist = {},
+                    onCreatePlaylist = {},
+                    onMore = {},
+                )
+            }
+        }
+        capture("player-waveform")
+    }
+
+    /** The download tab while a queue runs: live bar plus the cancel button. */
+    @Test
+    fun downloadsRunning() {
+        compose.setContent {
+            LoomTheme(ThemeState()) {
+                Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface).padding(top = 24.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Unduhan", style = MaterialTheme.typography.headlineMedium, modifier = Modifier.weight(1f))
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Satu Bulan", style = MaterialTheme.typography.titleSmall, maxLines = 1, modifier = Modifier.weight(1f))
+                            TextButton(onClick = {}) { Text("Batal") }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { 0.42f },
+                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "42% · 1,2 MB / 2,9 MB · 320 KB/s · sisa 5 dtk",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    SectionTitle("Latihan", 2)
+                    listOf("Satu Bulan" to 3_100_000L, "Rumah" to 2_800_000L).forEach { (n, b) ->
+                        DownloadedRow(
+                            f = dev.loom.core.Downloaded(
+                                uri = android.net.Uri.parse("x://$n"),
+                                name = "$n.m4a",
+                                sizeBytes = b,
+                                folder = "Latihan",
+                            ),
+                            onPlay = {},
+                            onRemove = {},
+                        )
+                    }
+                }
+            }
+        }
+        capture("downloads-running")
     }
 
     /** The default theme must actually be light: a light surface with a blue accent. */
