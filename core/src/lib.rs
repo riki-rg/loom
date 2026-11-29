@@ -1,7 +1,7 @@
 // Sonic core: YT Music + SoundCloud resolver exposed to Kotlin over JNI.
 // Unofficial endpoints by necessity — both services have no public audio API.
 use jni::objects::{JClass, JString};
-use jni::sys::jstring;
+use jni::sys::{jlong, jstring};
 use jni::JNIEnv;
 use serde_json::{json, Value};
 
@@ -164,7 +164,7 @@ fn parse_item(r: &Value) -> Option<Value> {
     }))
 }
 
-fn yt_stream(video_id: &str) -> Result<Value, String> {
+fn yt_stream(video_id: &str, max_bitrate: u64) -> Result<Value, String> {
     let visitor = yt_visitor()?;
     let body = json!({
         "context": {"client": {
@@ -199,7 +199,12 @@ fn yt_stream(video_id: &str) -> Result<Value, String> {
         .iter()
         .filter(|f| f.get("mimeType").and_then(|m| m.as_str()).unwrap_or("").contains("audio"))
         .filter(|f| f.get("url").is_some())
-        .max_by_key(|f| f.get("bitrate").and_then(|b| b.as_u64()).unwrap_or(0))
+        // Cap, not exact match: a track often ships only 48k/128k/256k, and asking for "160k"
+        // must still play. Fall back to the lowest stream when every one is above the cap.
+        .min_by_key(|f| {
+            let b = f.get("bitrate").and_then(|b| b.as_u64()).unwrap_or(0);
+            if max_bitrate == 0 || b <= max_bitrate { u64::MAX - b } else { u64::MAX / 2 + b }
+        })
         .ok_or("no audio stream")?;
 
     Ok(json!({
@@ -874,7 +879,7 @@ fn yt_full_for(title: &str, artist: &str) -> Result<Value, String> {
         })
         .ok_or("spotify: no youtube match")?;
     let id = best.get("id").and_then(|i| i.as_str()).ok_or("spotify: match has no id")?;
-    let mut stream = yt_stream(id)?;
+    let mut stream = yt_stream(id, 0)?;
     // Full playback, so the UI must not label this row as a preview.
     stream["preview"] = json!(false);
     Ok(stream)
@@ -1301,10 +1306,11 @@ pub extern "system" fn Java_dev_loom_core_Core_searchYtMusic(
 
 #[no_mangle]
 pub extern "system" fn Java_dev_loom_core_Core_resolveYtMusic(
-    mut env: JNIEnv, _c: JClass, id: JString,
+    mut env: JNIEnv, _c: JClass, id: JString, max_bitrate: jlong,
 ) -> jstring {
     let id = arg(&mut env, &id);
-    run(&mut env, || yt_stream(&id))
+    let cap = if max_bitrate > 0 { max_bitrate as u64 } else { 0 };
+    run(&mut env, || yt_stream(&id, cap))
 }
 
 #[no_mangle]
@@ -1710,7 +1716,7 @@ mod tests {
 
         // Second result is a real label track; the first can be a user upload.
         let id = arr[1]["id"].as_str().expect("id").to_string();
-        let s = yt_stream(&id).expect("stream");
+        let s = yt_stream(&id, 0).expect("stream");
         let url = s["url"].as_str().expect("url");
         assert!(url.starts_with("https://"), "bad url: {url}");
         assert!(s["bitrate"].as_u64().unwrap_or(0) > 0, "no bitrate");

@@ -56,11 +56,8 @@ class PlaybackService : MediaSessionService() {
         override fun onPlaybackStateChanged(playbackState: Int) = syncIsland()
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
             val p = session?.player ?: return
-            val format = p.currentTracks.groups.asSequence()
-                .filter { it.type == androidx.media3.common.C.TRACK_TYPE_AUDIO }
-                .flatMap { group -> (0 until group.length).asSequence().map { group.getTrackFormat(it) } }
-                .firstOrNull { it.bitrate > 0 }
-            island?.updateBitrate(format?.bitrate ?: 0)
+            // Same source the island reads: the resolved stream first, decoder metadata second.
+            island?.updateBitrate(streamBitrate(p))
         }
     }
 
@@ -102,6 +99,7 @@ class PlaybackService : MediaSessionService() {
             p.currentPosition.coerceAtLeast(0L),
             p.duration.coerceAtLeast(0L),
         )
+        overlay.updateBitrate(streamBitrate(p))
         if (lyricsTrackId != track.id) {
             lyricsTrackId = track.id
             lyricsJob?.cancel()
@@ -247,6 +245,31 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PREV = "dev.loom.PREV"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
 
+        /**
+         * Bitrate of the stream the resolver actually opened, per track id. ExoPlayer reports 0
+         * for a bare progressive URL, so `currentTracks` is not a usable source for this.
+         */
+        private val resolvedBitrates = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        /** Last bitrate handed to the player, in kbps; 0 until something is resolved. */
+        @Volatile
+        var currentKbps: Int = 0
+            private set
+
+        private fun streamBitrate(p: Player): Int {
+            val id = p.currentMediaItem?.mediaId
+            val known = id?.let { resolvedBitrates[it] } ?: 0L
+            // Fall back to whatever the decoder was told, so a track started outside our resolver
+            // still shows a number instead of going blank.
+            val fromTracks = p.currentTracks.groups.asSequence()
+                .filter { it.type == C.TRACK_TYPE_AUDIO }
+                .flatMap { g -> (0 until g.length).asSequence().map { g.getTrackFormat(it) } }
+                .firstOrNull { it.bitrate > 0 }?.bitrate?.toLong() ?: 0L
+            val bits = if (known > 0) known else fromTracks
+            currentKbps = (bits / 1000).toInt()
+            return bits.toInt()
+        }
+
         @OptIn(UnstableApi::class)
         fun buildPlayer(ctx: Context): ExoPlayer {
             val http = DefaultHttpDataSource.Factory()
@@ -261,8 +284,13 @@ class PlaybackService : MediaSessionService() {
                 val track = Music.trackOfUri(spec.uri.toString()) ?: return@Factory spec
                 // resolveDataSpec is synchronous and runs on the loading thread, so blocking here
                 // is correct: it is the network fetch for this track and nothing else.
-                val stream = runBlocking { runCatching { Music.bestStream(track) }.getOrNull() }
-                    ?: throw java.io.IOException("cannot resolve ${spec.uri}")
+                val stream = runBlocking {
+                    runCatching { Music.bestStream(track, dev.loom.core.Store(ctx).audioQuality * 1000L) }
+                        .getOrNull()
+                } ?: throw java.io.IOException("cannot resolve ${spec.uri}")
+                // The island and the lyrics header read this, so it has to be the stream that
+                // actually plays, not a second resolve with a different cap.
+                if (stream.bitrate > 0) resolvedBitrates[track.id] = stream.bitrate
                 spec.withUri(android.net.Uri.parse(stream.url))
             }
             return ExoPlayer.Builder(ctx)

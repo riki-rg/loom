@@ -121,6 +121,22 @@ class Store(private val ctx: Context) {
         get() = p.getBoolean("island_on", true)
         set(v) = p.edit().putBoolean("island_on", v).apply()
 
+    /**
+     * Preferred streaming quality in kbps; 0 means the best stream the provider offers.
+     * A cap, not an exact match: the resolver picks the highest stream at or below it.
+     */
+    var audioQuality: Int
+        get() = p.getInt("audio_quality", 0)
+        set(v) = p.edit().putInt("audio_quality", v.coerceIn(0, 320)).apply()
+
+    /** Equalizer fader gains in dB, stored as a comma list so a missing key falls back to flat. */
+    var eqGains: List<Int>
+        get() = p.getString("eq_gains", null)
+            ?.split(',')?.mapNotNull { it.trim().toIntOrNull() }
+            ?.takeIf { it.size == dev.loom.player.Eq.bands.size }
+            ?: dev.loom.player.Eq.presets.getValue("Flat").toList()
+        set(v) = p.edit().putString("eq_gains", v.joinToString(",")).apply()
+
     var history: List<Track>
         get() = readTracks("history")
         private set(v) = write("history", v.take(60).map { it.toJson() })

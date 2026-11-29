@@ -78,6 +78,10 @@ data class UiState(
     val artistSearch: String = "",
     val artistResults: List<Track> = emptyList(),
     val artistSearching: Boolean = false,
+    /** Provider-backed artists for the chosen genres, so the artist page is never blank. */
+    val artistSuggestions: List<Track> = emptyList(),
+    /** Preferred stream cap in kbps; 0 = best available. */
+    val audioQuality: Int = 0,
     val tab: Tab = Tab.HOME,
     val query: String = "",
     val results: List<Track> = emptyList(),
@@ -110,10 +114,14 @@ data class UiState(
     val downloading: String? = null,
     /** Live bytes/size/speed for the running download; null when idle. */
     val downloadSample: dev.loom.core.Downloads.Sample? = null,
-    /** Equalizer preset name; applied by the player service. */
+    /** Equalizer preset name; "Custom" when the faders were moved by hand. */
     val eq: String = "Flat",
+    /** Equalizer fader gains in dB, one per `Eq.bands`. */
+    val eqGains: List<Int> = dev.loom.player.Eq.presets.getValue("Flat").toList(),
     /** Lyrics take over the whole screen instead of swapping into the cover box. */
     val lyricsFull: Boolean = false,
+    /** Floating equalizer dialog, opened from Settings or the player menu. */
+    val eqOpen: Boolean = false,
     val openPlayer: Boolean = false,
     val shuffle: Boolean = false,
     val repeat: Boolean = false,
@@ -151,7 +159,11 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
-        _state.value = _state.value.copy(profile = store.profile, profileComplete = store.profileComplete, onboardingRequired = store.onboardingRequired)
+        _state.value = _state.value.copy(
+            profile = store.profile, profileComplete = store.profileComplete,
+            onboardingRequired = store.onboardingRequired, audioQuality = store.audioQuality,
+            eqGains = store.eqGains, eq = dev.loom.player.Eq.presetOf(store.eqGains.toIntArray()),
+        )
         observeDownloads()
     }
 
@@ -198,6 +210,39 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var artistSuggestJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Artists for the genres picked on page 1, so page 2 opens with real names instead of an
+     * empty search box. Same provider as search, capped at four genres and eight artists.
+     */
+    fun loadArtistSuggestions(genres: List<String>) {
+        artistSuggestJob?.cancel()
+        if (genres.isEmpty()) {
+            _state.value = _state.value.copy(artistSuggestions = emptyList())
+            return
+        }
+        artistSuggestJob = viewModelScope.launch {
+            val found = withContext(Dispatchers.IO) {
+                genres.take(4).flatMap { genre ->
+                    try { Music.search(genre, dev.loom.core.Source.YT_MUSIC).take(3) }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { emptyList() }
+                }
+            }
+            _state.value = _state.value.copy(
+                artistSuggestions = found.filter { it.artist.isNotBlank() }
+                    .distinctBy { it.artist.lowercase() }
+                    .take(8),
+            )
+        }
+    }
+
+    fun setAudioQuality(kbps: Int) {
+        store.audioQuality = kbps
+        _state.value = _state.value.copy(audioQuality = store.audioQuality)
+    }
+
     private val _theme = MutableStateFlow(store.theme)
     val theme: StateFlow<ThemeState> = _theme.asStateFlow()
 
@@ -211,6 +256,8 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     var onEnded: (() -> Unit)? = null
     /** Wired by Playback; applies an equalizer preset to the live audio session. */
     var onEq: ((String) -> Unit)? = null
+    /** Wired by Playback; applies the fader curve to the live audio session. */
+    var onEqGains: ((IntArray) -> Unit)? = null
 
     /** Wired by Playback; ExoPlayer owns repeat and shuffle so it can loop without ending. */
     var onRepeat: ((Boolean) -> Unit)? = null
@@ -599,7 +646,9 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(queue = target, index = idx, resolving = true, error = null)
         store.saveQueue(target, idx)
         viewModelScope.launch {
-            val stream = withContext(Dispatchers.IO) { runCatching { Music.bestStream(track) } }
+            val stream = withContext(Dispatchers.IO) {
+                runCatching { Music.bestStream(track, _state.value.audioQuality * 1000L) }
+            }
             stream.fold(
                 onSuccess = {
                     store.addHistory(track)
@@ -739,9 +788,21 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setEq(name: String) {
-        _state.value = _state.value.copy(eq = name)
-        onEq?.invoke(name)
+        val gains = dev.loom.player.Eq.presets[name] ?: dev.loom.player.Eq.presets.getValue("Flat")
+        setEqGains(gains.toList())
     }
+
+    /** One fader moved: the preset name becomes "Custom" until a template matches again. */
+    fun setEqGains(gains: List<Int>) {
+        val fixed = gains.map { it.coerceIn(-10, 10) }
+        store.eqGains = fixed
+        val preset = dev.loom.player.Eq.presetOf(fixed.toIntArray())
+        _state.value = _state.value.copy(eq = preset, eqGains = fixed)
+        onEqGains?.invoke(fixed.toIntArray())
+    }
+
+    fun openEq() { _state.value = _state.value.copy(eqOpen = true) }
+    fun closeEq() { _state.value = _state.value.copy(eqOpen = false) }
 
     fun createPlaylist(name: String): Boolean {
         val ok = store.createPlaylist(name)
@@ -885,6 +946,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     fun reapplyModes() {
         onRepeat?.invoke(_state.value.repeat)
         onShuffle?.invoke(_state.value.shuffle)
+        onEqGains?.invoke(_state.value.eqGains.toIntArray())
     }
 
     /** Fired by the player whenever it actually starts or stops producing audio. */

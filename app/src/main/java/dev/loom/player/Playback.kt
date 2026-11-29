@@ -100,7 +100,8 @@ object Playback {
             vm.onPlay = ::play
             vm.onPause = { controller?.pause() }
             vm.onResume = ::resume
-            vm.onEq = { name -> Eq.apply(name) }
+            vm.onEq = { name -> Eq.applyPreset(name) }
+            vm.onEqGains = { gains -> Eq.setGains(gains) }
             queueProvider = { vm.state.value.queue }
             vm.onPlayFile = ::playFile
             vm.onRepeat = { Playback.setRepeat(it) }

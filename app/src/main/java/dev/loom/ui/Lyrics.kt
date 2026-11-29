@@ -143,6 +143,15 @@ fun LyricsScreen(
                 }
             }
 
+            // Bitrate of the stream that is actually playing, so the label cannot lie.
+            val kbps = remember(positionMs, playing) { dev.loom.player.PlaybackService.currentKbps }
+            if (kbps > 0) Text(
+                "$kbps kbps",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                modifier = Modifier.padding(top = 2.dp).align(Alignment.CenterHorizontally),
+            )
+
             if (lines.isEmpty()) {
                 // No timings: fall back to the plain block, still on its own page.
                 Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -155,9 +164,13 @@ fun LyricsScreen(
                 }
             } else {
                 val listState = rememberLazyListState()
-                // Keep the sung line a third of the way down the page.
+                // Keep the sung line a third of the way down the page. A slow spring instead of the
+                // default snap: a line change every two seconds at 200ms reads as a flicker.
                 LaunchedEffect(active) {
-                    if (active >= 0) listState.animateScrollToItem(active.coerceAtLeast(0))
+                    if (active >= 0) listState.animateScrollToItem(
+                        active.coerceAtLeast(0),
+                        scrollOffset = -120,
+                    )
                 }
                 LazyColumn(
                     state = listState,
@@ -166,6 +179,9 @@ fun LyricsScreen(
                 ) {
                     items(lines.size) { i ->
                         val on = i == active
+                        // Animated rather than switched: the line that just lost focus fades out
+                        // over the same window the next one grows in, so nothing pops.
+                        val weight by animateFloatAsState(if (on) 1f else 0f, tween(320), label = "lyricOn$i")
                         Text(
                             lines[i].text,
                             style = MaterialTheme.typography.headlineMedium,
@@ -175,7 +191,16 @@ fun LyricsScreen(
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
                             },
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 9.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 9.dp)
+                                .graphicsLayer {
+                                    val s = 0.94f + 0.06f * weight
+                                    scaleX = s
+                                    scaleY = s
+                                    alpha = 0.55f + 0.45f * weight
+                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                                },
                         )
                     }
                 }

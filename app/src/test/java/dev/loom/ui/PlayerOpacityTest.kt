@@ -66,7 +66,6 @@ class PlayerOpacityTest {
                         onShuffle = {},
                         onRepeat = {},
                         eq = "Flat",
-                        onEq = {},
                         onLyrics = {},
                         onClose = {},
                         onToggle = {},

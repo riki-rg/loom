@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Build the Rust core for all Android ABIs and copy .so into jniLibs.
 set -euo pipefail
-ROOT=/opt/data/apps/loom
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH=/opt/data/tools/rust/bin:$PATH
 export CARGO_HOME=/opt/data/tools/cargo-home
 export CARGO_NET_RETRY=5

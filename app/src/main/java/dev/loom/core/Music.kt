@@ -14,7 +14,8 @@ object Core {
     init { System.loadLibrary("loom_core") }
 
     @JvmStatic external fun searchYtMusic(query: String): String
-    @JvmStatic external fun resolveYtMusic(id: String): String
+    /** `maxBitrate` 0 = best available; otherwise the closest stream at or below the cap. */
+    @JvmStatic external fun resolveYtMusic(id: String, maxBitrate: Long): String
     @JvmStatic external fun searchSoundCloud(query: String): String
     @JvmStatic external fun resolveSoundCloud(id: String): String
     @JvmStatic external fun searchSpotify(query: String): String
@@ -58,7 +59,13 @@ enum class Source(val label: String) {
     DEEZER("Deezer"),
 }
 
-data class Stream(val url: String, val userAgent: String, val preview: Boolean = false)
+data class Stream(
+    val url: String,
+    val userAgent: String,
+    val preview: Boolean = false,
+    /** Actual bitrate of the resolved stream in bits/s; 0 when the provider does not report one. */
+    val bitrate: Long = 0,
+)
 
 /** One timed lyric line. `start` is seconds from the beginning of the track. */
 data class LyricLine(val start: Double, val text: String)
@@ -154,9 +161,9 @@ object Music {
         return Imported(o.optString("name").trim(), tracks)
     }
 
-    fun stream(track: Track): Stream {
+    fun stream(track: Track, maxBitrate: Long = 0): Stream {
         val raw = when (track.source) {
-            Source.YT_MUSIC -> Core.resolveYtMusic(track.id)
+            Source.YT_MUSIC -> Core.resolveYtMusic(track.id, maxBitrate)
             Source.SPOTIFY -> Core.resolveSpotify(track.id)
             Source.SOUNDCLOUD -> Core.resolveSoundCloud(track.id)
             Source.DEEZER -> Core.resolveDeezer(track.id)
@@ -166,6 +173,7 @@ object Music {
             url = o.getString("url"),
             userAgent = o.optString("ua"),
             preview = o.optBoolean("preview"),
+            bitrate = o.optLong("bitrate"),
         )
     }
 
@@ -245,13 +253,13 @@ object Music {
         return Track(id, "", "", "", source)
     }
 
-    suspend fun bestStream(track: Track): Stream {
-        if (track.source == Source.YT_MUSIC) return stream(track)
+    suspend fun bestStream(track: Track, maxBitrate: Long = 0): Stream {
+        if (track.source == Source.YT_MUSIC) return stream(track, maxBitrate)
         return coroutineScope {
             val q = listOf(track.title, track.artist).filter { it.isNotBlank() }.joinToString(" ")
             val yt = async(Dispatchers.IO) {
                 runCatching {
-                    search(q, Source.YT_MUSIC).firstOrNull()?.let { stream(it) }
+                    search(q, Source.YT_MUSIC).firstOrNull()?.let { stream(it, maxBitrate) }
                 }.getOrNull()
             }
             val own = async(Dispatchers.IO) { runCatching { stream(track) }.getOrNull() }

@@ -182,7 +182,9 @@ fun Chip(
             .clip(RoundedCornerShape(50))
             .background(
                 if (active) MaterialTheme.colorScheme.primary
-                else Color.White.copy(alpha = 0.08f),
+                // A fixed white tint disappeared entirely on the light theme, leaving chips as
+                // bare labels with no tap affordance.
+                else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
             )
             .clickable(onClick = onClick)
             .padding(start = 16.dp, end = if (onRemove == null) 16.dp else 6.dp, top = 9.dp, bottom = 9.dp),
