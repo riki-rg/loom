@@ -80,6 +80,11 @@ class ScreenShotsTest {
     private val track = Track("dQw4w9WgXcQ", "Satu Bulan", "Bernadya", "", Source.YT_MUSIC, 200_000)
 
     @Test
+    fun onboardingProfileForm() = shoot("onboarding-profile") {
+        OnboardingScreen(UiState(artistSearch = "NIKI", artistResults = listOf(track)), {}, {}, {})
+    }
+
+    @Test
     fun navDetached() = shoot("nav-detached") {
         val haze = HazeState()
         Box(Modifier.fillMaxSize().hazeSource(haze)) {

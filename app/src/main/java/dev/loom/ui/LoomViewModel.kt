@@ -14,6 +14,8 @@ import dev.loom.theme.Mode
 import dev.loom.theme.Palette
 import dev.loom.theme.ThemeState
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -65,7 +67,17 @@ data class GenreBlock(val name: String, val tracks: List<Track>, val loading: Bo
 /** Rotating mood row ("Rain + Feels", "Night Drive", ...). Same shape as [GenreBlock]. */
 data class MoodBlock(val name: String, val tracks: List<Track>, val loading: Boolean = false)
 
+internal fun combineForYou(profileTracks: List<Track>, historyTracks: List<Track>): List<Track> =
+    (profileTracks + historyTracks).distinctBy { it.source.name + it.id }.take(40)
+
 data class UiState(
+    val profile: dev.loom.core.MusicProfile = dev.loom.core.MusicProfile(),
+    val profileComplete: Boolean = false,
+    val onboardingRequired: Boolean = false,
+    val editingProfile: Boolean = false,
+    val artistSearch: String = "",
+    val artistResults: List<Track> = emptyList(),
+    val artistSearching: Boolean = false,
     val tab: Tab = Tab.HOME,
     val query: String = "",
     val results: List<Track> = emptyList(),
@@ -113,6 +125,7 @@ data class UiState(
     val forYou: List<Shelf> = emptyList(),
     /** Radio seeded from the user's own history; the personal half of For You. */
     val forYouTracks: List<Track> = emptyList(),
+    val forYouLoading: Boolean = false,
     /**
      * Rotating blocks per tab. Keyed, not shared: one global pair made Home and For You show the
      * same genre and mood rows, which is the duplication the user asked to avoid.
@@ -137,7 +150,53 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
-    init { observeDownloads() }
+    init {
+        _state.value = _state.value.copy(profile = store.profile, profileComplete = store.profileComplete, onboardingRequired = store.onboardingRequired)
+        observeDownloads()
+    }
+
+    fun saveProfile(profile: dev.loom.core.MusicProfile) {
+        if (profile.genres.isEmpty() || profile.artists.isEmpty()) return
+        store.profile = profile
+        store.onboardingComplete = true
+        store.onboardingRequired = false
+        _state.value = _state.value.copy(profile = store.profile, profileComplete = store.profileComplete, onboardingRequired = false, editingProfile = false)
+        loadForYou()
+    }
+
+    fun editProfile() {
+        artistSearchJob?.cancel()
+        _state.value = _state.value.copy(editingProfile = true, artistSearch = "", artistResults = emptyList(), artistSearching = false)
+    }
+    fun cancelProfileEdit() {
+        artistSearchJob?.cancel()
+        _state.value = _state.value.copy(editingProfile = false, artistSearch = "", artistResults = emptyList(), artistSearching = false)
+    }
+    fun restartOnboarding() {
+        store.profile = dev.loom.core.MusicProfile()
+        store.onboardingRequired = true
+        _state.value = _state.value.copy(profile = store.profile, profileComplete = false, onboardingRequired = true, editingProfile = false)
+    }
+
+    private var artistSearchJob: kotlinx.coroutines.Job? = null
+
+    fun searchArtists(query: String) {
+        artistSearchJob?.cancel()
+        _state.value = _state.value.copy(artistSearch = query, artistResults = emptyList(), artistSearching = query.isNotBlank())
+        val q = query.trim()
+        if (q.isBlank()) return
+        artistSearchJob = viewModelScope.launch {
+            kotlinx.coroutines.delay(300)
+            val results = withContext(Dispatchers.IO) {
+                try { Music.search(q, dev.loom.core.Source.YT_MUSIC).distinctBy { it.artist }.take(12) }
+                catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            }
+            if (_state.value.artistSearch.trim() == q) {
+                _state.value = _state.value.copy(artistResults = results, artistSearching = false)
+            }
+        }
+    }
 
     private val _theme = MutableStateFlow(store.theme)
     val theme: StateFlow<ThemeState> = _theme.asStateFlow()
@@ -260,24 +319,49 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private var forYouJob: kotlinx.coroutines.Job? = null
+
     fun loadForYou() {
         // Its own pair: a shared pair would put Home's genre row on For You too.
         if (_state.value.genreBlocks[Tab.FOR_YOU] == null) loadRotatingBlocks(Tab.FOR_YOU)
-        viewModelScope.launch {
+        forYouJob?.cancel()
+        _state.value = _state.value.copy(forYouLoading = true)
+        forYouJob = viewModelScope.launch {
+            try {
             // Personal first: seed radio from the tracks actually played, then fall back to the
             // generic Explore page when there is no history yet.
             val res = withContext(Dispatchers.IO) {
-                val seeds = store.history.distinctBy { it.artist }.take(4)
-                // Four radios, each returning its own long list: unbounded, this page pulled
-                // hundreds of tracks and their covers and took seconds to open. Twelve per seed
-                // keeps the variety across artists while bounding both the fetch and the scroll.
-                val personalised = seeds.map { seed ->
-                    async { runCatching { Music.radio(seed) }.getOrDefault(emptyList()).take(12) }
-                }.awaitAll().flatten().distinctBy { it.id }.take(40)
-                personalised to runCatching { Music.forYou() }.getOrDefault(emptyList())
+                val history = store.history
+                // Bound provider calls and loaded artwork while mixing profile choices with actual plays.
+                val profileSeeds = (store.profile.artists + store.profile.genres).distinctBy { it.lowercase() }.take(4)
+                val profileTracks = profileSeeds.map { seed ->
+                    async {
+                        try { Music.search(seed, Source.YT_MUSIC).take(8) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { emptyList() }
+                    }
+                }.awaitAll().flatten()
+                val historySeeds = history.map { it.artist }.filter(String::isNotBlank).distinct().take(4)
+                val historyTracks = historySeeds.map { artist ->
+                    async {
+                        try { Music.search(artist, Source.YT_MUSIC).take(8) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (_: Exception) { emptyList() }
+                    }
+                }.awaitAll().flatten()
+                val personalised = combineForYou(profileTracks, historyTracks)
+                val generic = try { Music.forYou() }
+                    catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                    catch (_: Exception) { emptyList() }
+                personalised to generic
             }
             val (mine, generic) = res
             _state.value = _state.value.copy(forYouTracks = mine, forYou = generic)
+            } finally {
+                if (forYouJob == coroutineContext[Job]) {
+                    _state.value = _state.value.copy(forYouLoading = false)
+                }
+            }
         }
     }
 

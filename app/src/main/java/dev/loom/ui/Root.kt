@@ -106,6 +106,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,7 +173,14 @@ fun Root(vm: LoomViewModel) {
                 .statusBarsPadding()
                 .hazeSource(haze),
         ) {
-            tabStates.SaveableStateProvider(state.tab.name) {
+            if (state.onboardingRequired) {
+                OnboardingScreen(
+                    state = state,
+                    onSearchArtists = vm::searchArtists,
+                    onSave = vm::saveProfile,
+                    onCancel = null,
+                    )
+            } else tabStates.SaveableStateProvider(state.tab.name) {
                 val open = state.openHere
                 if (open != null) {
                     PlaylistDetail(
@@ -236,15 +244,15 @@ fun Root(vm: LoomViewModel) {
                             vm::closeSearch,
                             vm::openGenre,
                         )
-                        Tab.SETTINGS -> SettingsScreen(vm, theme)
+                        Tab.SETTINGS -> SettingsScreen(vm, theme, state)
                     }
                     }
                 }
             }
         }
 
-        // Chrome floats over the content: pill above the nav, both clear of the gesture bar.
-        Column(
+        // Setup is a focused first-run surface; app navigation starts only after the profile saves.
+        if (!state.onboardingRequired) Column(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
@@ -719,7 +727,8 @@ private fun ForYouScreen(
     onRefresh: (Tab) -> Unit,
 ) {
     if (state.forYou.isEmpty() && state.forYouTracks.isEmpty()) {
-        CenterSpinner()
+        if (state.forYouLoading) CenterSpinner()
+        else EmptyState("For You is empty", "Could not load provider recommendations. Check your connection, or update your music profile.")
         return
     }
     // Same feed, same rhythm as Home. "For you today" is the header, and the personal tracks
@@ -1874,10 +1883,152 @@ private fun SearchPage(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState) {
+internal fun OnboardingScreen(
+    state: UiState,
+    onSearchArtists: (String) -> Unit,
+    onSave: (dev.loom.core.MusicProfile) -> Unit,
+    onCancel: (() -> Unit)?,
+) {
+    val current = state.profile
+    var gender by remember(current) { mutableStateOf(current.gender.orEmpty()) }
+    var age by remember(current) { mutableStateOf(current.ageRange.orEmpty()) }
+    var genres by remember(current) { mutableStateOf(current.genres) }
+    var artists by remember(current) { mutableStateOf(current.artists) }
+    var started by rememberSaveable { mutableStateOf(onCancel != null) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val genresAvailable = listOf("Pop", "R&B", "Hip-Hop", "Rock", "Indie", "K-Pop", "Jazz", "Electronic", "Dangdut", "Classical")
+    val ctx = LocalContext.current
+
+    if (!started) {
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Icon(
+                androidx.compose.ui.res.painterResource(dev.loom.R.drawable.ic_launcher_foreground),
+                contentDescription = "Loom",
+                modifier = Modifier.size(104.dp),
+            )
+            Text("Loom", style = MaterialTheme.typography.displayMedium, color = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.height(28.dp))
+            Button(onClick = { started = true }, modifier = Modifier.fillMaxWidth()) { Text("Let’s start") }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Developed by Rizqy",
+                modifier = Modifier.clickable {
+                    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://rizqymaulanahakim.my.id"))) }
+                },
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        return
+    }
+
+    LazyColumn(contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        if (onCancel != null) item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onCancel) { Icon(Icons.Rounded.ArrowBack, contentDescription = "Back") }
+                BrandHeader("Personalize", "Choose music you love to shape For You")
+            }
+        } else item { BrandHeader("Make it yours", "Choose music you love to shape For You") }
+        item { Text("Gender · optional", style = MaterialTheme.typography.titleSmall) }
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Woman", "Man", "Non-binary", "Prefer not to say").forEach { value ->
+                    Chip(value, gender == value, onClick = { gender = if (gender == value) "" else value })
+                }
+            }
+        }
+        item { Text("Age range · optional", style = MaterialTheme.typography.titleSmall) }
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("Under 18", "18–24", "25–34", "35–44", "45–54", "55+").forEach { value ->
+                    Chip(value, age == value, onClick = { age = if (age == value) "" else value })
+                }
+            }
+        }
+        item { Text("Pick genres · choose at least one", style = MaterialTheme.typography.titleSmall) }
+        item {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                genresAvailable.forEach { value ->
+                    Chip(value, value in genres, onClick = { genres = if (value in genres) genres - value else genres + value })
+                }
+            }
+        }
+        item { Text("Favorite artists · choose at least one", style = MaterialTheme.typography.titleSmall) }
+        item {
+            OutlinedTextField(
+                value = state.artistSearch,
+                onValueChange = onSearchArtists,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Search artists") },
+                leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+            )
+        }
+        item {
+            if (state.artistSearching) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                state.artistResults.forEach { track ->
+                    val name = track.artist.ifBlank { track.title }
+                    Chip(name, name in artists, onClick = { artists = if (name in artists) artists - name else artists + name })
+                }
+            }
+        }
+        if (artists.isNotEmpty()) item { Text("Selected: ${artists.joinToString(", ")}", style = MaterialTheme.typography.bodySmall) }
+        item {
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Button(
+                onClick = {
+                    if (genres.isEmpty() || artists.isEmpty()) error = "Choose at least one genre and one artist."
+                    else onSave(dev.loom.core.MusicProfile(gender.ifBlank { null }, age.ifBlank { null }, genres, artists))
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Continue") }
+        }
+        item { Text("Profile stays on this device. You can edit it in Settings → Personalize.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
+}
+
+@Composable
+private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState) {
+    if (state.editingProfile) {
+        OnboardingScreen(state, vm::searchArtists, vm::saveProfile, vm::cancelProfileEdit)
+        return
+    }
+    var resetProfile by remember { mutableStateOf(false) }
+    if (resetProfile) AlertDialog(
+        onDismissRequest = { resetProfile = false },
+        title = { Text("Reset music profile?") },
+        text = { Text("Only your selected genres, artists and optional demographics will be cleared. Listening history and library stay intact.") },
+        confirmButton = { TextButton(onClick = { vm.restartOnboarding(); resetProfile = false }) { Text("Reset profile") } },
+        dismissButton = { TextButton(onClick = { resetProfile = false }) { Text("Cancel") } },
+    )
     LazyColumn(contentPadding = PaddingValues(top = 8.dp, bottom = 190.dp)) {
         item { BrandHeader("Settings", "Theme and playback") }
+        item { Caption("Personalize") }
+        item {
+            Row(
+                Modifier.fillMaxWidth().clickable { vm.editProfile() }.padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Music preferences", style = MaterialTheme.typography.titleSmall)
+                    Text("${state.profile.genres.size} genres · ${state.profile.artists.size} artists · stored on this device", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Rounded.ChevronRight, contentDescription = "Edit personalization")
+            }
+        }
+        item {
+            TextButton(onClick = { resetProfile = true }, modifier = Modifier.padding(horizontal = 12.dp)) {
+                Text("Restart profile setup")
+            }
+        }
+        item { Spacer(Modifier.height(14.dp)) }
         item { Caption("Accent") }
         item {
             Row(
