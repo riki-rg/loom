@@ -46,6 +46,8 @@ class IslandOverlay(
     private val live: () -> Pair<Long, Long> = { 0L to 0L },
     /** 0 = off, 1 = repeat all, 2 = repeat one. Read on every tick, like [live]. */
     private val modeOf: () -> Int = { 0 },
+    /** Whether the player is shuffling. Read per tick, like [modeOf]. */
+    private val shuffled: () -> Boolean = { false },
     /** The cover's most vivid colour, or 0 while it is still being read. */
     private val accentOf: () -> Int = { 0 },
     /** The poster itself, drawn behind the card so the island belongs to the song. */
@@ -57,6 +59,8 @@ class IslandOverlay(
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
+    private fun landscape() = ctx.resources.configuration.orientation ==
+        android.content.res.Configuration.ORIENTATION_LANDSCAPE
     private fun dp(v: Int) = (v * density).toInt()
 
     internal var root: LinearLayout? = null
@@ -70,6 +74,7 @@ class IslandOverlay(
     private var waveView: IslandWave? = null
     private var artistViewRef: TextView? = null
     private var totalView: TextView? = null
+    private var shuffleView: TextView? = null
     private var repeatAllView: TextView? = null
     private var repeatOneView: TextView? = null
     private var playView: TextView? = null
@@ -135,7 +140,7 @@ class IslandOverlay(
         val startW = lp.width
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
-        val endH = dp(IslandSpec.EXPANDED_HEIGHT_DP)
+        val endH = dp(IslandSpec.expandedHeightDp(ctx.resources.configuration.screenHeightDp))
         // An overshoot spring: a plain decelerate tween stops dead, which is what read as stiff.
         // The slight overshoot is what makes the growth feel physical rather than mechanical.
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -299,6 +304,7 @@ class IslandOverlay(
         accentOf().takeIf { it != 0 }?.let { accent = it }
         // The two repeat buttons mirror the player's real mode, so they cannot drift from it.
         val mode = modeOf()
+        shuffleView?.setTextColor(if (shuffled()) accent else Color.WHITE)
         repeatAllView?.setTextColor(if (mode == 1) accent else Color.WHITE)
         repeatOneView?.setTextColor(if (mode == 2) accent else Color.WHITE)
         playView?.text = if (playing) "\u2759\u2759" else "\u25B6"
@@ -348,6 +354,16 @@ class IslandOverlay(
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
             // Camera-aligned: anchor at the physical top, not below the status bar.
             y = dp(IslandSpec.TOP_DP)
+            // In landscape the status bar is gone, so its strip is dead space the capsule can
+            // live in — it stays out of the way until tapped, like a notification pulled down.
+            // Reaching into that strip needs both flags; without them the window is pushed below.
+            // shortcut: an overlay cannot dock inside the real notification shade, so this only
+            // matches its position. Upgrade to a MediaStyle notification when it must be the shade.
+            if (landscape()) {
+                flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                y = 0
+            }
         }
         runCatching { wm.addView(capsule, lp) }.onFailure { root = null; return }
         params = lp
@@ -478,14 +494,16 @@ class IslandOverlay(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44),
             ).apply { topMargin = dp(2) }
         }
-        // Five controls in the reference order. Each repeat button owns its own mode; the state
-        // is read from the player on every tick, so the panel cannot drift from it.
+        // Six controls: shuffle, repeat, previous, play, next, repeat-one. The two left-hand
+        // glyphs used to be repeats, which is why shuffle looked missing — it was never there.
+        val shuffle = actionButton("\u21C4", "Acak") { send(PlaybackService.ACTION_SHUFFLE) }
         val repeatAll = actionButton("\u21BA", "Ulangi semua") { send(PlaybackService.ACTION_REPEAT_ALL) }
         val prev = actionButton("\u25C0\u25C0", "Sebelumnya") { send(PlaybackService.ACTION_PREV) }
         val play = actionButton("\u2759\u2759", "Putar") { send(PlaybackService.ACTION_TOGGLE) }
         val next = actionButton("\u25B6\u25B6", "Berikutnya") { send(PlaybackService.ACTION_NEXT) }
         val repeatOne = actionButton("\u21BB", "Ulangi satu") { send(PlaybackService.ACTION_REPEAT_ONE) }
-        listOf(repeatAll, prev, play, next, repeatOne).forEach { row.addView(it) }
+        listOf(shuffle, repeatAll, prev, play, next, repeatOne).forEach { row.addView(it) }
+        shuffleView = shuffle
         capsule.addView(row)
 
         title = titleView; time = elapsed; lyric = lyricView; bars = null

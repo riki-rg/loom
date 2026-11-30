@@ -234,4 +234,43 @@ class IslandRenderTest {
         }
         println("MORPH curve=$samples")
     }
+
+    /**
+     * Landscape has no room for a 216dp panel and no status bar to sit under. The card must fit
+     * the shorter screen and ride in the status-bar strip instead of being pushed below it.
+     */
+    @Test
+    fun expandedPanelFitsALandscapePhone() {
+        RuntimeEnvironment.setQualifiers("w800dp-h360dp-land-xhdpi")
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        ShadowSettings.setCanDrawOverlays(true)
+        val overlay = IslandOverlay(
+            ctx,
+            live = { 74_000L to 179_000L },
+            accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+            coverOf = { poster },
+        )
+        overlay.show(track, true, 74_000L, 179_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val view = overlay.root!!
+        val d = ctx.resources.displayMetrics.density
+        val h = (IslandSpec.expandedHeightDp(360) * d).toInt()
+        val w = (IslandSpec.EXPANDED_WIDTH_DP * d).toInt()
+        assert(h <= 360 * d) { "the panel is taller than the landscape screen: ${h}px" }
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, w, h)
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(android.graphics.Color.MAGENTA)
+        view.draw(canvas)
+        val out = File("app/build/screenshots/island-expanded-landscape.png")
+        out.parentFile?.mkdirs()
+        java.io.FileOutputStream(out).use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        overlay.detachForTest()
+        println("ISLAND landscape $w x $h -> ${out.absolutePath}")
+    }
 }

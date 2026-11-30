@@ -543,4 +543,48 @@ class ScreenShotsTest {
             }
         }
     }
+
+    /** The Library tab, to see where the download and like controls actually sit. */
+    @Test
+    fun libraryLikedAndDownloads() = shoot("library-liked") {
+        LazyColumn {
+            item { BrandHeaderPreview() }
+            listOf("Satu Bulan", "Rumah", "What If I Call").forEach { n ->
+                item {
+                    TrackRow(
+                        t = Track(n, "Bernadya", "", "", Source.YT_MUSIC),
+                        selected = n == "Rumah",
+                        liked = n == "Satu Bulan",
+                        onLike = {},
+                    ) {}
+                }
+            }
+            item { Spacer(Modifier.height(10.dp)) }
+            item { SectionTitle("Latihan", 1) }
+            item {
+                DownloadedRow(
+                    f = dev.loom.core.Downloaded(
+                        uri = android.net.Uri.parse("x://s"),
+                        name = "Satu Bulan.m4a",
+                        sizeBytes = 3_100_000L,
+                        folder = "Latihan",
+                    ),
+                    onPlay = {},
+                    onRemove = {},
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun BrandHeaderPreview() {
+        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 10.dp, bottom = 12.dp)) {
+            Text("Library", style = MaterialTheme.typography.displaySmall)
+            Text(
+                "Yours, kept on this device",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
 }

@@ -56,9 +56,9 @@ class IslandBehaviorTest {
         assertNull(overlay.root)
     }
 
-    /** The expanded panel must actually grow and carry the five controls from the reference. */
+    /** The expanded panel must actually grow and carry the six controls from the reference. */
     @Test
-    fun expandedPanelGrowsAndCarriesFiveControls() {
+    fun expandedPanelGrowsAndCarriesSixControls() {
         ShadowSettings.setCanDrawOverlays(true)
         val overlay = IslandOverlay(ctx, live = { 40_000L to 100_000L }, modeOf = { 1 })
         overlay.show(t1, true, 40_000L, 100_000L)
@@ -76,9 +76,9 @@ class IslandBehaviorTest {
         }
         walk(root)
         val buttons = views.filterIsInstance<android.widget.TextView>().filter {
-            it.contentDescription in setOf("Ulangi semua", "Sebelumnya", "Putar", "Berikutnya", "Ulangi satu")
+            it.contentDescription in setOf("Acak", "Ulangi semua", "Sebelumnya", "Putar", "Berikutnya", "Ulangi satu")
         }
-        assertEquals("all five transport controls must be present", 5, buttons.size)
+        assertEquals("all six transport controls must be present", 6, buttons.size)
         // The pause glyph reflects the playing state the overlay was told about.
         assertEquals("\u2759\u2759", buttons.first { it.contentDescription == "Putar" }.text.toString())
         assertTrue("expanded panel must be taller than the compact capsule", root.height > compactWidth / 2)
@@ -92,6 +92,7 @@ class IslandBehaviorTest {
             PlaybackService.ACTION_TOGGLE,
             PlaybackService.ACTION_NEXT,
             PlaybackService.ACTION_PREV,
+            PlaybackService.ACTION_SHUFFLE,
             PlaybackService.ACTION_REPEAT_ALL,
             PlaybackService.ACTION_REPEAT_ONE,
             PlaybackService.ACTION_SEEK,
@@ -99,6 +100,42 @@ class IslandBehaviorTest {
         ).forEach { a ->
             assertTrue("$a is not registered, so the button does nothing", filter.hasAction(a))
         }
+    }
+
+    /**
+     * Shuffle was missing from the panel entirely — the two left glyphs were both repeats, which
+     * is why it looked absent. It must exist, be its own button, and report the player's state.
+     */
+    @Test
+    fun shuffleIsAButtonOfItsOwnAndFollowsThePlayer() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val accent = android.graphics.Color.rgb(255, 214, 10)
+        val off = IslandOverlay(ctx, live = { 0L to 0L }, accentOf = { accent }, shuffled = { false })
+        off.show(t1, true, 0L, 100_000L)
+        off.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val on = IslandOverlay(ctx, live = { 0L to 0L }, accentOf = { accent }, shuffled = { true })
+        on.show(t1, true, 0L, 100_000L)
+        on.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        fun shuffleOf(o: IslandOverlay): android.widget.TextView {
+            val views = ArrayList<android.view.View>()
+            fun walk(v: android.view.View) {
+                views.add(v)
+                if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+            }
+            walk(o.root!!)
+            return views.filterIsInstance<android.widget.TextView>()
+                .first { it.contentDescription == "Acak" }
+        }
+        val dim = shuffleOf(off)
+        val lit = shuffleOf(on)
+        assertEquals("the shuffle glyph must be the shuffle glyph", "\u21C4", dim.text.toString())
+        assertTrue(
+            "shuffle must change appearance with the player state: off=${dim.currentTextColor} on=${lit.currentTextColor}",
+            dim.currentTextColor != lit.currentTextColor,
+        )
     }
 
     /** A tap on the progress line must turn into a seek at that fraction of the track. */
