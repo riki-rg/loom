@@ -61,6 +61,23 @@ class IslandOverlay(
     private val density = ctx.resources.displayMetrics.density
     private fun landscape() = ctx.resources.configuration.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
+
+    /**
+     * Whether the status-bar strip the capsule borrows in landscape is actually on screen.
+     *
+     * `shortcut:` the overlay has no view of the foreground app, so this reads the display's own
+     * insets. It is the closest signal available without an accessibility service; when it is
+     * wrong the capsule merely sits over the app's top edge instead of disappearing.
+     */
+    /** Set once the strip has been seen. Hiding is only trusted as a change, never as a start. */
+    private var sawStatusBar = false
+
+    private fun statusBarVisible(): Boolean = runCatching {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) return@runCatching true
+        val insets = wm.currentWindowMetrics.windowInsets
+            .getInsets(android.view.WindowInsets.Type.statusBars())
+        insets.top > 0
+    }.getOrDefault(true)
     private fun dp(v: Int) = (v * density).toInt()
 
     internal var root: LinearLayout? = null
@@ -111,6 +128,13 @@ class IslandOverlay(
         push()
         val h = Handler(Looper.getMainLooper())
         h.removeCallbacks(tick)
+        // Landscape borrows the status-bar strip. When the system hides that strip (full-screen
+        // video, a game) the capsule must leave with it instead of floating over the content.
+        // A report of "hidden" is only believed after the strip has been seen: a device that
+        // never reports insets must not lose its island.
+        val barVisible = statusBarVisible()
+        if (barVisible) sawStatusBar = true
+        if (landscape() && sawStatusBar && !barVisible) { hide(); return }
         if (isPlaying || expanded) h.postDelayed(tick, 250)
     }
 
@@ -139,7 +163,7 @@ class IslandOverlay(
         Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
-        val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
+        val endW = dp(IslandSpec.expandedWidthDp(ctx.resources.configuration.screenWidthDp, landscape()))
         val endH = dp(IslandSpec.expandedHeightDp(ctx.resources.configuration.screenHeightDp))
         // An overshoot spring: a plain decelerate tween stops dead, which is what read as stiff.
         // The slight overshoot is what makes the growth feel physical rather than mechanical.
