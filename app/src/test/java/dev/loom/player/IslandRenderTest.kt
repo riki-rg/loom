@@ -40,6 +40,46 @@ class IslandRenderTest {
         }
     }
 
+    /**
+     * The expanded window must be at least as tall as the content inside it. 184dp was shorter
+     * than the card needed, so the transport row was drawn clipped in half.
+     */
+    @Test
+    fun expandedWindowIsTallEnoughForItsContent() {
+        listOf(320, 360, 411).forEach { widthDp ->
+            RuntimeEnvironment.setQualifiers("w${widthDp}dp-h800dp-xhdpi")
+            val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+            ShadowSettings.setCanDrawOverlays(true)
+            val overlay = IslandOverlay(
+                ctx,
+                live = { 83_000L to 214_000L },
+                accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+                coverOf = { poster },
+            )
+            overlay.show(track, true, 83_000L, 214_000L)
+            overlay.updateLyrics(listOf(dev.loom.core.LyricLine(80.0, "Ku ingin kau tahu")))
+            val view = overlay.root!!
+            view.performClick()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+                .idleFor(java.time.Duration.ofMillis(350))
+            val density = ctx.resources.displayMetrics.density
+            val width = (IslandSpec.EXPANDED_WIDTH_DP * density).toInt()
+            val window = (IslandSpec.expandedHeightDp(800) * density).toInt()
+            // Measure the content at its natural height: this is what the card actually needs.
+            view.measure(
+                android.view.View.MeasureSpec.makeMeasureSpec(width, android.view.View.MeasureSpec.EXACTLY),
+                android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+            )
+            val content = view.measuredHeight
+            overlay.detachForTest()
+            assert(content <= window) {
+                "${widthDp}dp: content needs ${content}px but the window is only ${window}px " +
+                    "(${IslandSpec.EXPANDED_HEIGHT_DP}dp) — the bottom of the card is clipped"
+            }
+            println("HEIGHT ${widthDp}dp content=${content}px window=${window}px")
+        }
+    }
+
     @Test
     fun islandFitsAndDrawsOnEveryPhoneWidth() {
         listOf(320, 360, 411, 480).forEach { widthDp ->

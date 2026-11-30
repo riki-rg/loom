@@ -24,11 +24,17 @@ object IslandSpec {
     const val COMPACT_WIDTH_DP = 152
     const val EXPANDED_WIDTH_DP = 320
     const val COMPACT_HEIGHT_DP = 40
-    /** Chip, title, artist, wave, lyric, timestamps, 44dp transport row. */
-    const val EXPANDED_HEIGHT_DP = 184
+    /**
+     * Chip, title, artist, wave, lyric, timestamps and the 44dp transport row.
+     *
+     * Measured from the card's own content, not guessed: 184dp was shorter than the card needed,
+     * so the transport row was clipped in half. The test that measures the content keeps this
+     * honest, so it can never drift below what the card actually requires.
+     */
+    const val EXPANDED_HEIGHT_DP = 202
 
     /**
-     * The panel is 216dp tall, which is more than a landscape phone has to spare. Cap it so the
+     * The panel is 202dp tall, which is more than a landscape phone has to spare. Cap it so the
      * card never runs off the bottom edge when the phone is turned sideways.
      */
     fun expandedHeightDp(screenHeightDp: Int): Int =

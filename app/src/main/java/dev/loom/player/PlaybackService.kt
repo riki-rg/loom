@@ -320,6 +320,7 @@ class PlaybackService : MediaSessionService() {
                 ACTION_TOGGLE -> if (p.isPlaying) p.pause() else p.play()
                 ACTION_NEXT -> p.seekToNextMediaItem()
                 ACTION_PREV -> p.seekToPreviousMediaItem()
+                ACTION_REPEAT_CYCLE -> p.repeatMode = nextRepeatMode(p.repeatMode)
                 // Tapping the active mode turns it off, the way the in-app buttons behave.
                 ACTION_REPEAT_ALL -> p.repeatMode =
                     if (p.repeatMode == androidx.media3.common.Player.REPEAT_MODE_ALL) {
@@ -366,11 +367,25 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_NEXT = "dev.loom.NEXT"
         const val ACTION_PREV = "dev.loom.PREV"
         const val ACTION_REPEAT_ALL = "dev.loom.REPEAT_ALL"
+        /** One button cycling off -> all -> one, which is what the island now shows. */
+        const val ACTION_REPEAT_CYCLE = "dev.loom.REPEAT_CYCLE"
         const val ACTION_REPEAT_ONE = "dev.loom.REPEAT_ONE"
         const val ACTION_SHUFFLE = "dev.loom.SHUFFLE"
         const val ACTION_SEEK = "dev.loom.SEEK"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
         const val EXTRA_MS = "dev.loom.MS"
+
+        /**
+         * One button has to serve three states, so each tap advances the cycle and wraps around.
+         * Extracted so the wrap can be tested; a wrong step here silently loses a mode.
+         */
+        internal fun nextRepeatMode(current: Int): Int = when (current) {
+            androidx.media3.common.Player.REPEAT_MODE_OFF ->
+                androidx.media3.common.Player.REPEAT_MODE_ALL
+            androidx.media3.common.Player.REPEAT_MODE_ALL ->
+                androidx.media3.common.Player.REPEAT_MODE_ONE
+            else -> androidx.media3.common.Player.REPEAT_MODE_OFF
+        }
 
         /**
          * The buttons the system's media widget shows. Media button preferences replace the
@@ -406,6 +421,7 @@ class PlaybackService : MediaSessionService() {
             addAction(ACTION_NEXT)
             addAction(ACTION_PREV)
             addAction(ACTION_REPEAT_ALL)
+            addAction(ACTION_REPEAT_CYCLE)
             addAction(ACTION_REPEAT_ONE)
             addAction(ACTION_SHUFFLE)
             addAction(ACTION_SEEK)

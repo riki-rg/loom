@@ -49,4 +49,20 @@ class MediaButtonsTest {
         assertTrue("a button has no icon: $ids", ids.all { it != 0 })
         assertEquals("duplicate icons would make two buttons look the same", ids.size, ids.toSet().size)
     }
+
+    /**
+     * One button cycles off -> all -> one -> off. A wrong step loses a mode with no visible error,
+     * so the wrap is asserted rather than assumed.
+     */
+    @Test
+    fun repeatCyclesThroughAllThreeModesAndWraps() {
+        val off = Player.REPEAT_MODE_OFF
+        val all = Player.REPEAT_MODE_ALL
+        val one = Player.REPEAT_MODE_ONE
+        assertEquals(all, PlaybackService.nextRepeatMode(off))
+        assertEquals(one, PlaybackService.nextRepeatMode(all))
+        assertEquals(off, PlaybackService.nextRepeatMode(one))
+        // Back to the start: the cycle must close, not run off.
+        assertEquals(all, PlaybackService.nextRepeatMode(PlaybackService.nextRepeatMode(one)))
+    }
 }
