@@ -205,8 +205,6 @@ class PlaybackService : MediaSessionService() {
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),
             android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE,
         )
-        // The notification is the island inside the shade; the overlay is the interactive panel.
-        setMediaNotificationProvider(IslandNotification(this) { coverOf()?.bitmap })
         session = MediaSession.Builder(this, buildPlayer(this))
             .setSessionActivity(open)
             // The notification's -10s/+10s buttons are custom commands, because the standard

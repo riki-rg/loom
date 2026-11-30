@@ -1,8 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Loom</string>
-    <string name="play">Putar</string>
-    <string name="pause">Jeda</string>
-    <string name="previous">Sebelumnya</string>
-    <string name="next">Berikutnya</string>
 </resources>
