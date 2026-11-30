@@ -85,6 +85,31 @@ class IslandBehaviorTest {
     }
 
     /**
+     * A portrait card anchored at the physical top sits *under* the status bar, which clipped its
+     * rounded top edge and the "Speaker ponsel" chip. It must start below the strip instead.
+     */
+    @Test
+    fun portraitCardClearsTheStatusBar() {
+        ShadowSettings.setCanDrawOverlays(true)
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port-xhdpi")
+        val overlay = IslandOverlay(ctx, live = { 0L to 0L })
+        overlay.show(t1, true, 0L, 100_000L)
+        // Robolectric reports no insets, so the arithmetic is checked directly instead.
+        val density = ctx.resources.displayMetrics.density
+        val strip = 84
+        assertEquals(
+            "the card must start below the status bar, not under it",
+            (dev.loom.ui.IslandSpec.TOP_DP * density).toInt() + strip,
+            dev.loom.ui.IslandSpec.topPx(density, strip),
+        )
+        assertEquals(
+            "with no strip reported the card still sits at TOP_DP",
+            (dev.loom.ui.IslandSpec.TOP_DP * density).toInt(),
+            dev.loom.ui.IslandSpec.topPx(density, 0),
+        )
+    }
+
+    /**
      * Rotation does not recompute a window's gravity, flags or y, so a capsule built in portrait
      * kept sitting below the status bar in landscape instead of moving into the strip.
      */

@@ -87,6 +87,19 @@ class IslandOverlay(
     }.getOrDefault(true)
     private fun dp(v: Int) = (v * density).toInt()
 
+    /** Height of the status-bar strip, so a portrait card can sit below it instead of under it. */
+    private fun statusBarInsetPx(): Int = runCatching {
+        if (android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.R) {
+            @Suppress("DEPRECATION")
+            ctx.resources.getDimensionPixelSize(
+                ctx.resources.getIdentifier("status_bar_height", "dimen", "android"),
+            )
+        } else {
+            wm.currentWindowMetrics.windowInsets
+                .getInsets(android.view.WindowInsets.Type.statusBars()).top
+        }
+    }.getOrDefault(0)
+
     internal var root: LinearLayout? = null
     /** Exposed so a test can assert the flags and position the window was built with. */
     internal var params: WindowManager.LayoutParams? = null
@@ -392,8 +405,9 @@ class IslandOverlay(
             PixelFormat.TRANSLUCENT,
         ).apply {
             gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-            // Camera-aligned: anchor at the physical top, not below the status bar.
-            y = dp(IslandSpec.TOP_DP)
+            // Clear the status bar. Anchoring at the physical top put the card underneath it,
+            // which clipped the rounded top edge and the "Speaker ponsel" chip.
+            y = IslandSpec.topPx(density, statusBarInsetPx())
             // In landscape the status bar is gone, so its strip is dead space the capsule can
             // live in — it stays out of the way until tapped, like a notification pulled down.
             // Reaching into that strip needs both flags; without them the window is pushed below.
