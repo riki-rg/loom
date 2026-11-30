@@ -69,6 +69,13 @@ class IslandOverlay(
      * insets. It is the closest signal available without an accessibility service; when it is
      * wrong the capsule merely sits over the app's top edge instead of disappearing.
      */
+    /**
+     * The orientation the window was built for. The layout params carry gravity, flags and y,
+     * and none of them are recomputed by the system on rotation — so a capsule built in portrait
+     * kept sitting below the status bar in landscape and never moved into the strip.
+     */
+    private var builtLandscape: Boolean? = null
+
     /** Set once the strip has been seen. Hiding is only trusted as a change, never as a start. */
     private var sawStatusBar = false
 
@@ -81,7 +88,8 @@ class IslandOverlay(
     private fun dp(v: Int) = (v * density).toInt()
 
     internal var root: LinearLayout? = null
-    private var params: WindowManager.LayoutParams? = null
+    /** Exposed so a test can assert the flags and position the window was built with. */
+    internal var params: WindowManager.LayoutParams? = null
     private var disc: DiscView? = null
     private var title: TextView? = null
     private var time: TextView? = null
@@ -123,6 +131,13 @@ class IslandOverlay(
     fun show(t: Track, isPlaying: Boolean, pos: Long, dur: Long) {
         track = t; playing = isPlaying; positionMs = pos; durationMs = dur
         if (!Settings.canDrawOverlays(ctx)) return
+        // Rotation changes gravity, flags and y, none of which the system recomputes. Rebuild once
+        // when the orientation differs from the one this window was built for.
+        if (root != null && builtLandscape != landscape()) {
+            Handler(Looper.getMainLooper()).removeCallbacks(tick)
+            root?.let { runCatching { wm.removeView(it) } }
+            root = null; params = null; expanded = false
+        }
         // Rebuilding an attached window would stack a second one on top and leak the first.
         if (root == null) build()
         push()
@@ -163,7 +178,7 @@ class IslandOverlay(
         Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
-        val endW = dp(IslandSpec.expandedWidthDp(ctx.resources.configuration.screenWidthDp, landscape()))
+        val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
         val endH = dp(IslandSpec.expandedHeightDp(ctx.resources.configuration.screenHeightDp))
         // An overshoot spring: a plain decelerate tween stops dead, which is what read as stiff.
         // The slight overshoot is what makes the growth feel physical rather than mechanical.
@@ -296,6 +311,7 @@ class IslandOverlay(
         params = null
         // Without this the queued tick kept writing into detached views.
         track = null
+        builtLandscape = null
         // A capsule hidden while expanded would come back unclickable: the click handler would
         // see expanded == true and only refresh the timer, while collapse() has no root to act on.
         expanded = false
@@ -391,6 +407,7 @@ class IslandOverlay(
         }
         runCatching { wm.addView(capsule, lp) }.onFailure { root = null; return }
         params = lp
+        builtLandscape = landscape()
     }
 
     private fun buildContent(capsule: LinearLayout, large: Boolean) {

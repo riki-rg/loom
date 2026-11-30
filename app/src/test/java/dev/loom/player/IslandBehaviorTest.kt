@@ -84,6 +84,34 @@ class IslandBehaviorTest {
         assertTrue("expanded panel must be taller than the compact capsule", root.height > compactWidth / 2)
     }
 
+    /**
+     * Rotation does not recompute a window's gravity, flags or y, so a capsule built in portrait
+     * kept sitting below the status bar in landscape instead of moving into the strip.
+     */
+    @Test
+    fun rotationRebuildsTheWindowIntoTheStatusBarStrip() {
+        ShadowSettings.setCanDrawOverlays(true)
+        org.robolectric.RuntimeEnvironment.setQualifiers("w411dp-h891dp-port-xhdpi")
+        val overlay = IslandOverlay(ctx, live = { 0L to 0L })
+        overlay.show(t1, true, 0L, 100_000L)
+        val portrait = overlay.params!!
+        assertTrue("portrait must not claim the status-bar strip", portrait.y > 0)
+
+        // Turn the phone: the SAME overlay must rebuild, not keep the portrait window.
+        org.robolectric.RuntimeEnvironment.setQualifiers("w891dp-h411dp-land-xhdpi")
+        overlay.show(t1, true, 1_000L, 100_000L)
+        val landscape = overlay.params!!
+        assertTrue(
+            "the window was not rebuilt for the new orientation: y=${landscape.y}",
+            landscape.y == 0,
+        )
+        assertEquals("landscape must anchor at the very top", 0, landscape.y)
+        assertTrue(
+            "landscape must be allowed to draw into the strip",
+            landscape.flags and android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN != 0,
+        )
+    }
+
     /** Every action the island sends must be registered, or the system drops the broadcast. */
     @Test
     fun everyIslandActionIsRegistered() {
