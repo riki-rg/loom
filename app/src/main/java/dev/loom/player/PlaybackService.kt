@@ -52,6 +52,20 @@ class PlaybackService : MediaSessionService() {
     private var stableIndex: Int = -1
 
     private var lyricsJob: kotlinx.coroutines.Job? = null
+
+    /**
+     * Writes the playing item's position into the saved queue, but only when the queue on disk is
+     * the same one the player is walking. Otherwise a stale index would point into a different list.
+     */
+    private fun persistIndex() {
+        val p = session?.player ?: return
+        val item = p.currentMediaItem ?: return
+        val track = Music.trackOfUri(item.localConfiguration?.uri?.toString() ?: return) ?: return
+        val store = dev.loom.core.Store(this)
+        val saved = store.queue
+        val idx = saved.indexOfFirst { it.id == track.id && it.source == track.source }
+        if (idx >= 0) store.saveQueue(saved, idx)
+    }
     private var lyricsTrackId: String? = null
 
     /**
@@ -62,7 +76,14 @@ class PlaybackService : MediaSessionService() {
         override fun onIsPlayingChanged(isPlaying: Boolean) = syncIsland()
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
             // Only a real transition counts; the failure path sets this back deliberately.
-            if (mediaItem != null) stableIndex = session?.player?.currentMediaItemIndex ?: stableIndex
+            if (mediaItem != null) {
+                stableIndex = session?.player?.currentMediaItemIndex ?: stableIndex
+                // The queue index lives in Store, but the only writer used to be the ViewModel's
+                // listener — dead once the app is closed. Prev/next from the island then moved
+                // playback while the saved index stayed behind, so reopening the app showed the
+                // song that was playing before. The service owns playback; it writes the index.
+                persistIndex()
+            }
             syncIsland()
         }
         override fun onPlaybackStateChanged(playbackState: Int) = syncIsland()
@@ -126,6 +147,7 @@ class PlaybackService : MediaSessionService() {
             },
             accentOf = { accentFor() },
             coverOf = { coverOf()?.bitmap },
+            shuffled = { session?.player?.shuffleModeEnabled == true },
             modeOf = {
                 when (session?.player?.repeatMode) {
                     androidx.media3.common.Player.REPEAT_MODE_ALL -> 1
@@ -325,6 +347,9 @@ class PlaybackService : MediaSessionService() {
                 // Loom left the foreground: no player event fires, so the island has to be asked.
                 ACTION_SEEK -> intent.getLongExtra(EXTRA_MS, -1L)
                     .takeIf { it >= 0 }?.let { p.seekTo(it) }
+                // The island has no shuffle button of its own; the app's shuffle switch owns the
+                // player, and the island only reports it. See [ACTION_SHUFFLE] for the reverse.
+                ACTION_SHUFFLE -> p.shuffleModeEnabled = !p.shuffleModeEnabled
                 ACTION_REFRESH -> syncIsland()
             }
         }
@@ -353,6 +378,7 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_PREV = "dev.loom.PREV"
         const val ACTION_REPEAT_ALL = "dev.loom.REPEAT_ALL"
         const val ACTION_REPEAT_ONE = "dev.loom.REPEAT_ONE"
+        const val ACTION_SHUFFLE = "dev.loom.SHUFFLE"
         const val ACTION_SEEK = "dev.loom.SEEK"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
         const val EXTRA_MS = "dev.loom.MS"
@@ -364,6 +390,7 @@ class PlaybackService : MediaSessionService() {
             addAction(ACTION_PREV)
             addAction(ACTION_REPEAT_ALL)
             addAction(ACTION_REPEAT_ONE)
+            addAction(ACTION_SHUFFLE)
             addAction(ACTION_SEEK)
             addAction(ACTION_REFRESH)
         }

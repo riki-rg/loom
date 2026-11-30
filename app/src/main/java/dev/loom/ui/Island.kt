@@ -22,10 +22,17 @@ object IslandSpec {
         minOf(MAX_W_DP, (screenWidthDp - 2 * EDGE_DP).coerceAtLeast(200))
     const val HEIGHT_DP = 52
     const val COMPACT_WIDTH_DP = 152
-    const val EXPANDED_WIDTH_DP = 360
+    const val EXPANDED_WIDTH_DP = 320
     const val COMPACT_HEIGHT_DP = 40
     /** Chip, title, artist, wave, lyric, timestamps, 44dp transport row. */
     const val EXPANDED_HEIGHT_DP = 216
+
+    /**
+     * The panel is 216dp tall, which is more than a landscape phone has to spare. Cap it so the
+     * card never runs off the bottom edge when the phone is turned sideways.
+     */
+    fun expandedHeightDp(screenHeightDp: Int): Int =
+        minOf(EXPANDED_HEIGHT_DP, (screenHeightDp - 2 * EDGE_DP).coerceAtLeast(120))
     const val TOP_DP = 1
     const val RADIUS_DP = 26
     const val PAD_DP = 8

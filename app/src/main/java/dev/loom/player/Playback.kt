@@ -89,6 +89,23 @@ object Playback {
                     vm.onPlayingChanged(isPlaying)
                 }
 
+                // Repeat and shuffle can be changed from the island or the system notification,
+                // which write the player directly. The app's switches have to follow, or they
+                // show the opposite of what the player is doing.
+                override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
+                    vm.syncShuffle(shuffleModeEnabled)
+                }
+
+                override fun onRepeatModeChanged(repeatMode: Int) {
+                    vm.syncRepeat(
+                        when (repeatMode) {
+                            Player.REPEAT_MODE_ALL -> dev.loom.ui.RepeatMode.ALL
+                            Player.REPEAT_MODE_ONE -> dev.loom.ui.RepeatMode.ONE
+                            else -> dev.loom.ui.RepeatMode.OFF
+                        },
+                    )
+                }
+
                 override fun onPlaybackStateChanged(state: Int) {
                     // Guard against a repeat callback for the same finished item.
                     if (state == Player.STATE_ENDED) {

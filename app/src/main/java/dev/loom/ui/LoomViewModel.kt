@@ -991,6 +991,21 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         onRepeat?.invoke(mode)
     }
 
+    /**
+     * The player changed shuffle from outside the app — the island's button, or the system
+     * notification. Without this the app's switch kept showing the old value.
+     */
+    fun syncShuffle(on: Boolean) {
+        if (_state.value.shuffle == on) return
+        _state.value = _state.value.copy(shuffle = on)
+    }
+
+    /** Same for repeat: the island's two buttons write the player directly. */
+    fun syncRepeat(mode: RepeatMode) {
+        if (_state.value.repeat == mode) return
+        _state.value = _state.value.copy(repeat = mode)
+    }
+
     /** Push the stored repeat/shuffle state into a freshly created player. */
     fun reapplyModes() {
         onRepeat?.invoke(_state.value.repeat)
