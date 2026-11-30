@@ -109,7 +109,12 @@ object Playback {
                 override fun onPlaybackStateChanged(state: Int) {
                     // Guard against a repeat callback for the same finished item.
                     if (state == Player.STATE_ENDED) {
-                        if (!ended) {
+                        // A track that never produced a single frame cannot have ended: the item
+                        // failed to open and Media3 reported ENDED with the position still at
+                        // zero. Advancing there is exactly "press play and it jumps to the next
+                        // song", so only a track that actually played may advance the queue.
+                        val played = mayAdvance(controller?.currentPosition ?: 0L, ended)
+                        if (played) {
                             ended = true
                             vm.onTrackEnded()
                         }
@@ -185,6 +190,14 @@ object Playback {
 
     /** Set by the ViewModel: the live queue, so the session can expose a real playlist. */
     var queueProvider: (() -> List<Track>)? = null
+
+    /**
+     * Whether an ENDED event may move the queue on. A track that never produced audio cannot have
+     * finished: Media3 reports ENDED for an item that failed to open, with the position at zero,
+     * and advancing from there is the "press play and it skips to the next song" bug.
+     */
+    internal fun mayAdvance(positionMs: Long, alreadyEnded: Boolean): Boolean =
+        positionMs > 0L && !alreadyEnded
 
     fun release() {
         listener?.let { controller?.removeListener(it) }
