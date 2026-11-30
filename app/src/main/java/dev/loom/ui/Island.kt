@@ -34,6 +34,15 @@ object IslandSpec {
     fun expandedHeightDp(screenHeightDp: Int): Int =
         minOf(EXPANDED_HEIGHT_DP, (screenHeightDp - 2 * EDGE_DP).coerceAtLeast(120))
     const val TOP_DP = 1
+
+    /**
+     * Vertical offset of the card from the physical top of the screen.
+     *
+     * Anchoring at [TOP_DP] alone put the card underneath the status bar, which clipped its rounded
+     * top edge and the "Speaker ponsel" chip, so the strip's height is added on top.
+     */
+    fun topPx(density: Float, statusBarInsetPx: Int): Int =
+        (TOP_DP * density).toInt() + statusBarInsetPx
     const val RADIUS_DP = 26
     const val PAD_DP = 8
 

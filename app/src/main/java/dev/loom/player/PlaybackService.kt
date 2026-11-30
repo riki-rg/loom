@@ -214,18 +214,7 @@ class PlaybackService : MediaSessionService() {
                     session: MediaSession,
                     controller: MediaSession.ControllerInfo,
                 ): MediaSession.ConnectionResult {
-                    val buttons = listOf(
-                        CommandButton.Builder()
-                            .setDisplayName("Mundur 10 detik")
-                            .setIconResId(R.drawable.ic_replay_10)
-                            .setSessionCommand(SessionCommand(SEEK_BACK, Bundle.EMPTY))
-                            .build(),
-                        CommandButton.Builder()
-                            .setDisplayName("Maju 10 detik")
-                            .setIconResId(R.drawable.ic_forward_10)
-                            .setSessionCommand(SessionCommand(SEEK_FORWARD, Bundle.EMPTY))
-                            .build(),
-                    )
+                    val buttons = mediaButtons()
                     val commands = MediaSession.ConnectionResult.DEFAULT_SESSION_AND_LIBRARY_COMMANDS
                         .buildUpon()
                         .addSessionCommands(
@@ -382,6 +371,34 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_SEEK = "dev.loom.SEEK"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
         const val EXTRA_MS = "dev.loom.MS"
+
+        /**
+         * The buttons the system's media widget shows. Media button preferences replace the
+         * default set wholesale, so previous and next must be listed here or the lock screen loses
+         * them and only the two seek buttons remain.
+         */
+        internal fun mediaButtons(): List<CommandButton> = listOf(
+            CommandButton.Builder()
+                .setDisplayName("Sebelumnya")
+                .setIconResId(R.drawable.ic_prev)
+                .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                .build(),
+            CommandButton.Builder()
+                .setDisplayName("Berikutnya")
+                .setIconResId(R.drawable.ic_next)
+                .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
+                .build(),
+            CommandButton.Builder()
+                .setDisplayName("Mundur 10 detik")
+                .setIconResId(R.drawable.ic_replay_10)
+                .setSessionCommand(SessionCommand(SEEK_BACK, Bundle.EMPTY))
+                .build(),
+            CommandButton.Builder()
+                .setDisplayName("Maju 10 detik")
+                .setIconResId(R.drawable.ic_forward_10)
+                .setSessionCommand(SessionCommand(SEEK_FORWARD, Bundle.EMPTY))
+                .build(),
+        )
 
         /** Every action the island sends. A missing entry means a dead button, silently. */
         fun islandFilter(): android.content.IntentFilter = android.content.IntentFilter().apply {
