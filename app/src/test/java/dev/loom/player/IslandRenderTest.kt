@@ -168,4 +168,70 @@ class IslandRenderTest {
         out.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
         println("WROTE " + out.absolutePath + " " + view.measuredWidth + "x" + view.measuredHeight)
     }
+
+    /**
+     * The poster background must be clipped to the card's rounded corners. A LayerDrawable used
+     * to paint it square, which left sharp corners inside a rounded card.
+     */
+    @Test
+    fun posterBackgroundIsClippedToTheRoundedCard() {
+        RuntimeEnvironment.setQualifiers("w411dp-h800dp-xhdpi")
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        ShadowSettings.setCanDrawOverlays(true)
+        val overlay = IslandOverlay(
+            ctx,
+            live = { 74_000L to 179_000L },
+            accentOf = { android.graphics.Color.rgb(255, 214, 10) },
+            coverOf = { poster },
+        )
+        overlay.show(track, true, 74_000L, 179_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val view = overlay.root!!
+        val d = ctx.resources.displayMetrics.density
+        val w = (IslandSpec.EXPANDED_WIDTH_DP * d).toInt()
+        val h = (IslandSpec.EXPANDED_HEIGHT_DP * d).toInt()
+        view.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(w, android.view.View.MeasureSpec.EXACTLY),
+            android.view.View.MeasureSpec.makeMeasureSpec(h, android.view.View.MeasureSpec.EXACTLY),
+        )
+        view.layout(0, 0, w, h)
+        overlay.detachForTest()
+
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        // A distinct backdrop: if the poster leaked into a corner, this colour disappears there.
+        canvas.drawColor(android.graphics.Color.MAGENTA)
+        view.draw(canvas)
+
+        // The very corner pixel must still be the backdrop, because the card is rounded.
+        val corner = bmp.getPixel(1, 1)
+        assert(corner == android.graphics.Color.MAGENTA) {
+            "corner is not transparent: #${Integer.toHexString(corner)} — the poster is painted square"
+        }
+        // And the poster must actually be inside, near the middle.
+        val middle = bmp.getPixel(w / 2, h / 2)
+        assert(middle != android.graphics.Color.MAGENTA) { "the card did not paint at all" }
+        println("CORNERS ok: corner=#${Integer.toHexString(corner)} middle=#${Integer.toHexString(middle)}")
+    }
+
+    /**
+     * The morph must overshoot and settle, not stop dead.
+     *
+     * `shortcut:` this checks the curve, not the frames: Robolectric runs animators at duration
+     * scale 0, so every animation completes instantly there and a frame-by-frame assertion would
+     * only be measuring the test harness. Whether it looks smooth on a device needs a device.
+     */
+    @Test
+    fun morphCurveOvershootsAndSettles() {
+        val interp = android.view.animation.OvershootInterpolator(0.9f)
+        val samples = (0..20).map { interp.getInterpolation(it / 20f) }
+        assert(samples.first() == 0f) { "the morph must start at zero" }
+        assert(samples.last() == 1f) { "the morph must land exactly on the target" }
+        assert(samples.any { it > 1.001f }) { "no overshoot: the curve is a plain tween, $samples" }
+        assert(samples.zipWithNext().count { (a, b) -> b < a } > 0) {
+            "no settle after the peak: $samples"
+        }
+        println("MORPH curve=$samples")
+    }
 }

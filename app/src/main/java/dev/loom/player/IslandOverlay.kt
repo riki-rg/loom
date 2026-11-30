@@ -127,7 +127,8 @@ class IslandOverlay(
         val lp = params ?: return
         root.removeAllViews()
         buildContent(root, true)
-        root.alpha = 0.82f
+        // The new content fades and lifts in while the window grows, so nothing snaps into place.
+        root.alpha = 0f
         morph?.cancel()
         Handler(Looper.getMainLooper()).removeCallbacks(tick)
         Handler(Looper.getMainLooper()).postDelayed(tick, 250)
@@ -135,15 +136,18 @@ class IslandOverlay(
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
         val endH = dp(IslandSpec.EXPANDED_HEIGHT_DP)
+        // An overshoot spring: a plain decelerate tween stops dead, which is what read as stiff.
+        // The slight overshoot is what makes the growth feel physical rather than mechanical.
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 280
-            interpolator = DecelerateInterpolator()
+            duration = 340
+            interpolator = android.view.animation.OvershootInterpolator(0.9f)
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
                 lp.width = (startW + (endW - startW) * f).toInt()
                 lp.height = (startH + (endH - startH) * f).toInt()
-                root.background = capsuleBackground(26f - 4f * f)
-                root.alpha = 0.82f + 0.18f * f
+                // The radius follows the growth, so the corners never look wrong mid-animation.
+                root.background = capsuleBackground(26f - 10f * f)
+                root.alpha = f
                 runCatching { wm.updateViewLayout(root, lp) }
             }
             start()
@@ -158,9 +162,9 @@ class IslandOverlay(
         expanded = false
         val root = root ?: return
         val lp = params ?: return
+        // Collapse is quicker than expand and never overshoots: leaving should feel decisive.
         root.removeAllViews()
         buildContent(root, false)
-        root.alpha = 1f
         morph?.cancel()
         Handler(Looper.getMainLooper()).removeCallbacks(tick)
         if (playing) Handler(Looper.getMainLooper()).postDelayed(tick, 250)
@@ -168,15 +172,16 @@ class IslandOverlay(
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
         val endH = dp(IslandSpec.COMPACT_HEIGHT_DP)
+        root.alpha = 0f
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 300
-            interpolator = DecelerateInterpolator()
+            duration = 220
+            interpolator = android.view.animation.AccelerateInterpolator()
             addUpdateListener { a ->
                 val f = a.animatedValue as Float
                 lp.width = (startW + (endW - startW) * f).toInt()
                 lp.height = (startH + (endH - startH) * f).toInt()
-                root.background = capsuleBackground(22f + 4f * f)
-                root.alpha = 1f - 0.18f * f
+                root.background = capsuleBackground(16f + 10f * f)
+                root.alpha = f
                 runCatching { wm.updateViewLayout(root, lp) }
             }
             start()
@@ -206,20 +211,47 @@ class IslandOverlay(
             cornerRadius = radius
             setColor(card)
         }
-        val bmp = android.graphics.drawable.BitmapDrawable(ctx.resources, cover).apply {
-            gravity = Gravity.FILL
-            setAlpha(255)
+        // A LayerDrawable paints a bitmap square: the corners stayed sharp against the rounded
+        // card. This draws the poster into the same rounded rect the card uses.
+        return PosterCard(cover, radius, card, SCRIM_ALPHA)
+    }
+
+    /** The cover, centre-cropped into a rounded rect, with the card's scrim on top. */
+    private class PosterCard(
+        private val cover: android.graphics.Bitmap,
+        private val radius: Float,
+        private val card: Int,
+        private val scrimAlpha: Int,
+    ) : android.graphics.drawable.Drawable() {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        private val rect = RectF()
+        private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(scrimAlpha, Color.red(card), Color.green(card), Color.blue(card))
         }
-        // The scrim is the card colour at nearly full strength: enough poster shows through to
-        // identify the song, never enough to cost contrast.
-        val scrim = GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(Color.argb(SCRIM_ALPHA, Color.red(card), Color.green(card), Color.blue(card)))
+
+        override fun draw(canvas: Canvas) {
+            rect.set(bounds)
+            canvas.save()
+            canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
+            // Centre-crop: the card is wider than tall, so the cover is scaled to fill, not stretch.
+            val scale = maxOf(rect.width() / cover.width, rect.height() / cover.height)
+            val dw = cover.width * scale
+            val dh = cover.height * scale
+            val dst = RectF(
+                rect.centerX() - dw / 2f,
+                rect.centerY() - dh / 2f,
+                rect.centerX() + dw / 2f,
+                rect.centerY() + dh / 2f,
+            )
+            canvas.drawBitmap(cover, null, dst, paint)
+            canvas.drawRect(rect, scrimPaint)
+            canvas.restore()
         }
-        return android.graphics.drawable.LayerDrawable(arrayOf(bmp, scrim)).apply {
-            // Clip both layers to the card's rounded shape.
-            setLayerInset(0, 0, 0, 0, 0)
-        }
+
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
+        @Deprecated("Deprecated in Java")
+        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
     }
 
     /** Detaches the view but keeps it, so a test can measure and draw it. */
