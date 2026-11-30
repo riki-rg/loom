@@ -40,6 +40,15 @@ import kotlin.math.sin
  * guaranteed lock-screen surface stays the media notification, which Android renders there itself.
  * `shortcut:` best-effort lock screen, replace with a media notification style when it must be exact.
  */
+/**
+ * Shuffle is the crossed arrows; a plain left arrow read as "back" and was mistaken for shuffle.
+ * The repeat glyph carries its own mode so one button can serve all three states.
+ */
+internal const val SHUFFLE_GLYPH = "\u21C4"
+internal const val REPEAT_OFF_GLYPH = "\u21BA"
+internal const val REPEAT_ALL_GLYPH = "\u21BB"
+internal const val REPEAT_ONE_GLYPH = "\u21A9"
+
 class IslandOverlay(
     private val ctx: Context,
     /** Live (position, duration) in ms. Read on every tick, so the clock and ring actually move. */
@@ -108,13 +117,11 @@ class IslandOverlay(
     private var time: TextView? = null
     private var lyric: TextView? = null
     private var bitrate: TextView? = null
-    private var bars: BarsView? = null
     private var waveView: IslandWave? = null
     private var artistViewRef: TextView? = null
     private var totalView: TextView? = null
     private var shuffleView: TextView? = null
-    private var repeatAllView: TextView? = null
-    private var repeatOneView: TextView? = null
+    private var repeatView: TextView? = null
     private var playView: TextView? = null
     private var expanded = false
     private var lyrics: List<LyricLine> = emptyList()
@@ -346,7 +353,6 @@ class IslandOverlay(
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             invalidate()
         }
-        bars?.apply { active = playing; phase = positionMs / 1000f; invalidate() }
         waveView?.apply {
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             phase = positionMs / 1000f
@@ -358,8 +364,13 @@ class IslandOverlay(
         // The two repeat buttons mirror the player's real mode, so they cannot drift from it.
         val mode = modeOf()
         shuffleView?.setTextColor(if (shuffled()) accent else Color.WHITE)
-        repeatAllView?.setTextColor(if (mode == 1) accent else Color.WHITE)
-        repeatOneView?.setTextColor(if (mode == 2) accent else Color.WHITE)
+        // One button, tinted when either repeat mode is on; the glyph carries which one.
+        repeatView?.setTextColor(if (mode != 0) accent else Color.WHITE)
+        repeatView?.text = when (mode) {
+            1 -> REPEAT_ALL_GLYPH
+            2 -> REPEAT_ONE_GLYPH
+            else -> REPEAT_OFF_GLYPH
+        }
         playView?.text = if (playing) "\u2759\u2759" else "\u25B6"
     }
 
@@ -458,7 +469,6 @@ class IslandOverlay(
         capsule.addView(text)
 
         bitrate = compactMeta
-        bars = null
         disc = discView; title = titleView; time = null; lyric = null
     }
 
@@ -549,24 +559,25 @@ class IslandOverlay(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(44),
             ).apply { topMargin = dp(2) }
         }
-        // Six controls: shuffle, repeat, previous, play, next, repeat-one. The two left-hand
-        // glyphs used to be repeats, which is why shuffle looked missing — it was never there.
-        val shuffle = actionButton("\u21C4", "Acak") { send(PlaybackService.ACTION_SHUFFLE) }
-        val repeatAll = actionButton("\u21BA", "Ulangi semua") { send(PlaybackService.ACTION_REPEAT_ALL) }
+        // Five controls, the set a player actually needs: shuffle, repeat, previous, play, next.
+        // Repeat used to be two buttons (all / one) and the queue had a sixth; the glyph also used
+        // to be a plain left arrow, which read as "back" rather than "shuffle".
+        val shuffle = actionButton(SHUFFLE_GLYPH, "Acak") { send(PlaybackService.ACTION_SHUFFLE) }
+        val repeat = actionButton(REPEAT_OFF_GLYPH, "Ulangi") {
+            send(PlaybackService.ACTION_REPEAT_CYCLE)
+        }
         val prev = actionButton("\u25C0\u25C0", "Sebelumnya") { send(PlaybackService.ACTION_PREV) }
         val play = actionButton("\u2759\u2759", "Putar") { send(PlaybackService.ACTION_TOGGLE) }
         val next = actionButton("\u25B6\u25B6", "Berikutnya") { send(PlaybackService.ACTION_NEXT) }
-        val repeatOne = actionButton("\u21BB", "Ulangi satu") { send(PlaybackService.ACTION_REPEAT_ONE) }
-        listOf(shuffle, repeatAll, prev, play, next, repeatOne).forEach { row.addView(it) }
+        listOf(shuffle, repeat, prev, play, next).forEach { row.addView(it) }
         shuffleView = shuffle
         capsule.addView(row)
 
-        title = titleView; time = elapsed; lyric = lyricView; bars = null
+        title = titleView; time = elapsed; lyric = lyricView
         artistViewRef = artistView; totalView = total
         disc = null
         waveView = wave
-        repeatAllView = repeatAll
-        repeatOneView = repeatOne
+        repeatView = repeat
         playView = play
     }
 
@@ -739,26 +750,4 @@ class IslandOverlay(
         private fun dp(v: Float) = v * resources.displayMetrics.density
     }
 
-    /** Four bars, a deterministic function of position. Not an FFT, same as the in-app meter. */
-    private class BarsView(ctx: Context) : View(ctx) {
-        var active = false
-        var phase = 0f
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
-
-        override fun onDraw(canvas: Canvas) {
-            val n = 4
-            val gap = width * 0.14f
-            val bw = (width - gap * (n - 1)) / n
-            for (i in 0 until n) {
-                val h = if (active) {
-                    (0.25f + 0.75f * ((sin(phase * 3.1f + i * 1.7f) + 1f) / 2f)) * height
-                } else {
-                    height * 0.22f
-                }
-                val left = i * (bw + gap)
-                val top = height - h
-                canvas.drawRoundRect(left, top, left + bw, height.toFloat(), bw / 2, bw / 2, paint)
-            }
-        }
-    }
 }

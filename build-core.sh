@@ -28,8 +28,10 @@ export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER=$NDK/bin/x86_64-linux-android24-
 cd "$ROOT/core"
 cargo build --release --target aarch64-linux-android
 cargo build --release --target armv7-linux-androideabi
+# x86_64 is what the emulator runs; without it the APK cannot be installed there at all.
+cargo build --release --target x86_64-linux-android
 
-for abi in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi; do
+for abi in arm64-v8a:aarch64-linux-android armeabi-v7a:armv7-linux-androideabi x86_64:x86_64-linux-android; do
   dir=${abi%%:*}; tgt=${abi##*:}
   mkdir -p "$ROOT/app/src/main/jniLibs/$dir"
   cp "target/$tgt/release/libloom_core.so" "$ROOT/app/src/main/jniLibs/$dir/"
