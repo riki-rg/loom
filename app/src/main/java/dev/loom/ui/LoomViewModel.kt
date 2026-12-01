@@ -111,6 +111,8 @@ data class UiState(
     val syncedLyrics: List<dev.loom.core.LyricLine> = emptyList(),
     /** Per-track lyrics shift in seconds; survives track changes within the session. */
     val lyricOffsets: Map<String, Double> = emptyMap(),
+    /** "scroll" (full-width words) or "split" (facts left, words right). */
+    val lyricLayout: String = "scroll",
     /** Downloaded files grouped by playlist folder; null key = loose tracks. */
     val downloads: Map<String?, List<dev.loom.core.Downloaded>> = emptyMap(),
     /** Mirrors [Store.islandOn] so Settings can redraw when the switch flips. */
@@ -172,6 +174,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         _state.value = _state.value.copy(
             profile = store.profile, profileComplete = store.profileComplete,
             onboardingRequired = store.onboardingRequired, audioQuality = store.audioQuality,
+            lyricLayout = store.lyricLayout,
             eqGains = store.eqGains, eq = dev.loom.player.Eq.presetOf(store.eqGains.toIntArray()),
             tab = Tab.entries.firstOrNull { it.name == store.tab } ?: Tab.HOME,
         )
@@ -247,6 +250,11 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
                     .take(8),
             )
         }
+    }
+
+    fun setLyricLayout(layout: String) {
+        store.lyricLayout = layout
+        _state.value = _state.value.copy(lyricLayout = store.lyricLayout)
     }
 
     fun setAudioQuality(kbps: Int) {

@@ -75,6 +75,8 @@ fun LyricsScreen(
     /** Shift applied to every timestamp, in seconds. Positive delays the lyrics. */
     offset: Double = 0.0,
     onOffset: (Double) -> Unit = {},
+    /** "split" puts the track facts left and the words right; "scroll" is the full-width list. */
+    layout: String = "scroll",
 ) {
     // lrclib often holds several edits of one song with identical durations and timings seconds
     // apart, so which one is right cannot be decided from metadata. The offset is the fix that
@@ -123,8 +125,9 @@ fun LyricsScreen(
                 Spacer(Modifier.width(48.dp))
             }
 
-            if (lines.isNotEmpty()) {
-                // Only shown with real timings: there is nothing to shift otherwise.
+            if (lines.isNotEmpty() && layout != "split") {
+                // Only shown with real timings: there is nothing to shift otherwise. In split
+                // mode the same controls sit in the left column, so this copy is skipped.
                 Row(
                     Modifier.fillMaxWidth().padding(top = 2.dp),
                     horizontalArrangement = Arrangement.Center,
@@ -145,64 +148,49 @@ fun LyricsScreen(
 
             // Bitrate of the stream that is actually playing, so the label cannot lie.
             val kbps = remember(positionMs, playing) { dev.loom.player.PlaybackService.currentKbps }
-            if (kbps > 0) Text(
+            // In split mode the bitrate lives in the left column, under the facts. Showing it in
+            // the header as well printed the same number twice on one screen.
+            if (kbps > 0 && layout != "split") Text(
                 "$kbps kbps",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                 modifier = Modifier.padding(top = 2.dp).align(Alignment.CenterHorizontally),
             )
 
-            if (lines.isEmpty()) {
-                // No timings: fall back to the plain block, still on its own page.
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                    Text(
-                        plain ?: "No lyrics for this track",
-                        style = MaterialTheme.typography.bodyLarge,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+            if (layout == "split" && lines.isNotEmpty()) {
+                Row(Modifier.weight(1f).fillMaxWidth()) {
+                    TrackFacts(
+                        track = track,
+                        lines = lines,
+                        kbps = kbps,
+                        offset = offset,
+                        onOffset = onOffset,
+                        modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    LyricWords(
+                        lines = lines,
+                        active = active,
+                        modifier = Modifier.weight(0.58f).fillMaxHeight(),
                     )
                 }
             } else {
-                val listState = rememberLazyListState()
-                // Keep the sung line a third of the way down the page. A slow spring instead of the
-                // default snap: a line change every two seconds at 200ms reads as a flicker.
-                LaunchedEffect(active) {
-                    if (active >= 0) listState.animateScrollToItem(
-                        active.coerceAtLeast(0),
-                        scrollOffset = -120,
-                    )
-                }
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 120.dp),
-                ) {
-                    items(lines.size) { i ->
-                        val on = i == active
-                        // Animated rather than switched: the line that just lost focus fades out
-                        // over the same window the next one grows in, so nothing pops.
-                        val weight by animateFloatAsState(if (on) 1f else 0f, tween(320), label = "lyricOn$i")
+                if (lines.isEmpty()) {
+                    // No timings: fall back to the plain block, still on its own page.
+                    Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                         Text(
-                            lines[i].text,
-                            style = MaterialTheme.typography.headlineMedium,
-                            fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
-                            color = if (on) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 9.dp)
-                                .graphicsLayer {
-                                    val s = 0.94f + 0.06f * weight
-                                    scaleX = s
-                                    scaleY = s
-                                    alpha = 0.55f + 0.45f * weight
-                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-                                },
+                            plain ?: "No lyrics for this track",
+                            style = MaterialTheme.typography.bodyLarge,
+                            textAlign = TextAlign.Center,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                         )
                     }
+                } else {
+                    LyricWords(
+                        lines = lines,
+                        active = active,
+                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                    )
                 }
             }
 
@@ -242,6 +230,117 @@ fun LyricsScreen(
             }
             Spacer(Modifier.height(18.dp))
         }
+    }
+}
+
+/**
+ * The words, scrolling and highlighting the sung line. Extracted so the full-width page and the
+ * right-hand column of the split page draw exactly the same thing.
+ */
+@Composable
+private fun LyricWords(
+    lines: List<LyricLine>,
+    active: Int,
+    modifier: Modifier = Modifier,
+) {
+    val listState = rememberLazyListState()
+    // Keep the sung line a third of the way down the page. A slow spring instead of the default
+    // snap: a line change every two seconds at 200ms reads as a flicker.
+    LaunchedEffect(active) {
+        if (active >= 0) listState.animateScrollToItem(active.coerceAtLeast(0), scrollOffset = -120)
+    }
+    LazyColumn(
+        state = listState,
+        modifier = modifier,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = 120.dp),
+    ) {
+        items(lines.size) { i ->
+            val on = i == active
+            // Animated rather than switched: the line that just lost focus fades out over the
+            // same window the next one grows in, so nothing pops.
+            val weight by animateFloatAsState(if (on) 1f else 0f, tween(320), label = "lyricOn$i")
+            Text(
+                lines[i].text,
+                style = MaterialTheme.typography.headlineMedium,
+                fontWeight = if (on) FontWeight.Bold else FontWeight.Medium,
+                color = if (on) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 9.dp)
+                    .graphicsLayer {
+                        val sc = 0.94f + 0.06f * weight
+                        scaleX = sc
+                        scaleY = sc
+                        alpha = 0.55f + 0.45f * weight
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                    },
+            )
+        }
+    }
+}
+
+/**
+ * The left column of the split page: what the track is, then the bitrate under it, then the
+ * lyric offset controls. Everything here is read-only or a nudge, so nothing competes with the
+ * words for attention.
+ */
+@Composable
+private fun TrackFacts(
+    track: Track,
+    lines: List<LyricLine>,
+    kbps: Int,
+    offset: Double,
+    onOffset: (Double) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier.padding(top = 8.dp)) {
+        Text("Lagu", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(track.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, maxLines = 3)
+        Text(
+            track.artist.ifBlank { track.source.label },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 2,
+        )
+        Spacer(Modifier.height(10.dp))
+        Text("Sumber", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(track.source.label, style = MaterialTheme.typography.bodyMedium)
+        Text(
+            "Kualitas " + if (kbps > 0) "$kbps kbps" else "tidak dilaporkan",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (track.durationMs > 0) {
+            Text(
+                "Durasi " + dev.loom.ui.IslandSpec.clock(track.durationMs),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            "${lines.size} baris lirik",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(12.dp))
+        Text("Geser lirik", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = { onOffset(offset - 0.5) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                Text("-0.5s", style = MaterialTheme.typography.labelMedium)
+            }
+            Text(
+                (if (offset > 0) "+" else "") + String.format(java.util.Locale.US, "%.1f", offset) + "s",
+                style = MaterialTheme.typography.labelMedium,
+            )
+            TextButton(onClick = { onOffset(offset + 0.5) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)) {
+                Text("+0.5s", style = MaterialTheme.typography.labelMedium)
+            }
+        }
+        if (offset != 0.0) TextButton(onClick = { onOffset(0.0) }) { Text("Reset", style = MaterialTheme.typography.labelMedium) }
     }
 }
 

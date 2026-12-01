@@ -133,6 +133,14 @@ class Store(private val ctx: Context) {
         set(v) = p.edit().putInt("audio_quality", v.coerceIn(0, 320)).apply()
 
     /**
+     * Lyrics page layout: "scroll" is the existing full-width list, "split" puts the track facts
+     * on the left, the bitrate under them, and the words on the right.
+     */
+    var lyricLayout: String
+        get() = p.getString("lyric_layout", "scroll").orEmpty()
+        set(v) = p.edit().putString("lyric_layout", v).apply()
+
+    /**
      * Last tab the user was on. The pager restores its own page after process death, so without
      * this the two disagree and the app visibly slides back to Home on launch.
      */

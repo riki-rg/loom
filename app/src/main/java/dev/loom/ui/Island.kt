@@ -39,7 +39,13 @@ object IslandSpec {
      */
     fun expandedHeightDp(screenHeightDp: Int): Int =
         minOf(EXPANDED_HEIGHT_DP, (screenHeightDp - 2 * EDGE_DP).coerceAtLeast(120))
-    const val TOP_DP = 1
+    /**
+     * Clearance above the card, in dp, measured from the bottom of the status bar.
+     *
+     * 1dp put the card's top edge right against the strip, which read as cramped; 4dp keeps it
+     * visually separate without pushing it into the middle of the screen.
+     */
+    const val TOP_DP = 4
 
     /**
      * Vertical offset of the card from the physical top of the screen.
@@ -49,6 +55,21 @@ object IslandSpec {
      */
     fun topPx(density: Float, statusBarInsetPx: Int): Int =
         (TOP_DP * density).toInt() + statusBarInsetPx
+
+    /**
+     * Make a one-line title scroll right-to-left instead of ending in an ellipsis.
+     *
+     * MARQUEE only animates a *selected* view, and nothing inside an overlay window is ever
+     * focused, so the title sat truncated. Setting [TextView.isSelected] is what starts it; the
+     * repeat limit of -1 keeps it looping instead of stopping after one pass.
+     */
+    fun marquee(view: android.widget.TextView) {
+        view.isSingleLine = true
+        view.ellipsize = android.text.TextUtils.TruncateAt.MARQUEE
+        view.marqueeRepeatLimit = -1
+        view.isSelected = true
+    }
+
     const val RADIUS_DP = 26
     const val PAD_DP = 8
 
