@@ -36,8 +36,6 @@ import kotlinx.coroutines.withContext
 private const val UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 
-private const val SEEK_BACK = "dev.loom.SEEK_BACK"
-private const val SEEK_FORWARD = "dev.loom.SEEK_FORWARD"
 
 class PlaybackService : MediaSessionService() {
     private var session: MediaSession? = null
@@ -219,8 +217,8 @@ class PlaybackService : MediaSessionService() {
                         .buildUpon()
                         .addSessionCommands(
                             listOf(
-                                SessionCommand(SEEK_BACK, Bundle.EMPTY),
-                                SessionCommand(SEEK_FORWARD, Bundle.EMPTY),
+                                SessionCommand(ACTION_REPEAT_CYCLE, Bundle.EMPTY),
+                                SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY),
                             ),
                         )
                         .build()
@@ -237,13 +235,13 @@ class PlaybackService : MediaSessionService() {
                     args: Bundle,
                 ): ListenableFuture<SessionResult> {
                     val p = session.player
-                    val delta = when (customCommand.customAction) {
-                        SEEK_BACK -> -10_000L
-                        SEEK_FORWARD -> 10_000L
-                        else -> return Futures.immediateFuture(SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED))
+                    when (customCommand.customAction) {
+                        ACTION_REPEAT_CYCLE -> p.repeatMode = nextRepeatMode(p.repeatMode)
+                        ACTION_SHUFFLE -> p.shuffleModeEnabled = !p.shuffleModeEnabled
+                        else -> return Futures.immediateFuture(
+                            SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
+                        )
                     }
-                    val target = (p.currentPosition + delta).coerceIn(0L, p.duration.coerceAtLeast(0L))
-                    p.seekTo(target)
                     return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
                 }
             })
@@ -403,15 +401,17 @@ class PlaybackService : MediaSessionService() {
                 .setIconResId(R.drawable.ic_next)
                 .setPlayerCommand(androidx.media3.common.Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
                 .build(),
+            // Seek back/forward used to sit here. Repeat and shuffle are the two the user cannot
+            // reach any other way from the lock screen, so they take the slots instead.
             CommandButton.Builder()
-                .setDisplayName("Mundur 10 detik")
-                .setIconResId(R.drawable.ic_replay_10)
-                .setSessionCommand(SessionCommand(SEEK_BACK, Bundle.EMPTY))
+                .setDisplayName("Ulangi")
+                .setIconResId(R.drawable.ic_repeat)
+                .setSessionCommand(SessionCommand(ACTION_REPEAT_CYCLE, Bundle.EMPTY))
                 .build(),
             CommandButton.Builder()
-                .setDisplayName("Maju 10 detik")
-                .setIconResId(R.drawable.ic_forward_10)
-                .setSessionCommand(SessionCommand(SEEK_FORWARD, Bundle.EMPTY))
+                .setDisplayName("Acak")
+                .setIconResId(R.drawable.ic_shuffle)
+                .setSessionCommand(SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY))
                 .build(),
         )
 

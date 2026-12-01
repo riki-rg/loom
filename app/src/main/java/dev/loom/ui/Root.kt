@@ -529,6 +529,7 @@ fun Root(vm: LoomViewModel) {
                     onSkip = vm::skip,
                     offset = state.lyricOffsets[t.id] ?: 0.0,
                     onOffset = vm::setLyricOffset,
+                    layout = state.lyricLayout,
                 )
             }
         }
@@ -618,12 +619,20 @@ private fun MoodHeader(name: String, loading: Boolean, onRefresh: () -> Unit) {
 }
 
 /**
+ * Block order for a tab on a given day. Seeded by tab and day so the page looks different
+ * tomorrow but does not reshuffle while the user is scrolling it — a random order per
+ * recomposition would move blocks under their finger.
+ */
+internal fun feedOrder(personal: Boolean, dayOfYear: Int): List<Int> =
+    (0..4).shuffled(kotlin.random.Random((if (personal) 2 else 1) * 1000 + dayOfYear))
+
+/**
  * The feed both tabs draw: three vertical track rows, then a horizontal carousel, then the
  * community playlists, then a rotating genre block and a rotating mood block.
  *
- * One composable for both tabs keeps the rhythm identical, which is what the user asked for
- * ("for you today gunakan konsep yang sama"). Order is fixed here rather than taken from the
- * server: the alternation is a layout decision, not data.
+ * One composable for both tabs keeps the rhythm identical. The *order* of the blocks is shuffled
+ * per tab and per day: a fixed order meant every launch drew the same page top to bottom, which
+ * read as monotonous, and always put the heaviest block (community covers) first.
  */
 private fun androidx.compose.foundation.lazy.LazyListScope.feed(
     state: UiState,
@@ -668,34 +677,64 @@ private fun androidx.compose.foundation.lazy.LazyListScope.feed(
         }
     }
 
-    // One carousel, then the community covers. Two carousels pushed the genre and mood blocks
-    // below two screens, and the user asked not to scroll far.
-    val shelves = if (personal) state.forYou else state.shelves
-    val carousel = shelves.firstOrNull { it.kind != "playlists" } ?: shelves.firstOrNull()
-    if (carousel != null) {
-        item { ShelfRow(carousel.title, carousel.items, carousel.kind, onOpen) }
-    }
-
-    // Community playlists: covers only, the shape the user pointed at in their screenshot.
-    val community = shelves.firstOrNull { it.kind == "playlists" && it !== carousel }
-    if (community != null) {
-        item { CommunityPlaylists(community.title, community.items, onOpen) }
-    }
-
-    // Rotating genre block: a horizontal carousel, so it costs one row of height instead of three
-    // and gives the page the sideways scroll it was missing.
-    (if (personal) state.genreBlocks[Tab.FOR_YOU] else state.genreBlocks[Tab.HOME])?.let { block ->
-        item { RotatingHeader(block.name, block.loading) { onRefresh(if (personal) Tab.FOR_YOU else Tab.HOME) } }
-        item {
-            TrackCarousel(block.tracks, block.loading, state, onPlay, onLike, onMenu)
-        }
-    }
-
-    // Rotating mood block: "Rain + Feels" is only one of six, and it changes on refresh.
-    (if (personal) state.moodBlocks[Tab.FOR_YOU] else state.moodBlocks[Tab.HOME])?.let { block ->
-        item { MoodHeader(block.name, block.loading) { onRefresh(if (personal) Tab.FOR_YOU else Tab.HOME) } }
-        item {
-            TrackCarousel(block.tracks, block.loading, state, onPlay, onLike, onMenu)
+    // The five remaining blocks are emitted in a shuffled order, seeded by tab and day, so the
+    // page is laid out differently each day instead of always in the same top-to-bottom rhythm.
+    // A fixed order also always put the heaviest block (ten community covers) at the top, which
+    // is what made the first paint slow.
+    val order = feedOrder(personal, java.time.LocalDate.now().dayOfYear)
+    order.forEach { slot ->
+        when (slot) {
+            // One carousel. Two of them pushed the genre and mood blocks two screens down.
+            0 -> {
+                val shelves = if (personal) state.forYou else state.shelves
+                val carousel = shelves.firstOrNull { it.kind != "playlists" } ?: shelves.firstOrNull()
+                if (carousel != null) {
+                    item { ShelfRow(carousel.title, carousel.items, carousel.kind, onOpen) }
+                }
+            }
+            // Community playlists: covers only, the shape the user pointed at in their screenshot.
+            1 -> {
+                val shelves = if (personal) state.forYou else state.shelves
+                val carousel = shelves.firstOrNull { it.kind != "playlists" } ?: shelves.firstOrNull()
+                val community = shelves.firstOrNull { it.kind == "playlists" && it !== carousel }
+                if (community != null) {
+                    item { CommunityPlaylists(community.title, community.items, onOpen) }
+                }
+            }
+            // Rotating genre block: a carousel, so it costs one row of height instead of three.
+            2 -> {
+                (if (personal) state.genreBlocks[Tab.FOR_YOU] else state.genreBlocks[Tab.HOME])
+                    ?.let { block ->
+                        item {
+                            RotatingHeader(block.name, block.loading) {
+                                onRefresh(if (personal) Tab.FOR_YOU else Tab.HOME)
+                            }
+                        }
+                        item { TrackCarousel(block.tracks, block.loading, state, onPlay, onLike, onMenu) }
+                    }
+            }
+            // Rotating mood block: "Rain + Feels" is only one of six, and it changes on refresh.
+            3 -> {
+                (if (personal) state.moodBlocks[Tab.FOR_YOU] else state.moodBlocks[Tab.HOME])
+                    ?.let { block ->
+                        item {
+                            MoodHeader(block.name, block.loading) {
+                                onRefresh(if (personal) Tab.FOR_YOU else Tab.HOME)
+                            }
+                        }
+                        item { TrackCarousel(block.tracks, block.loading, state, onPlay, onLike, onMenu) }
+                    }
+            }
+            // A second shelf, so a shuffled page still has something to show when the first two
+            // blocks are both empty on a cold start.
+            else -> {
+                val shelves = if (personal) state.forYou else state.shelves
+                val used = shelves.firstOrNull { it.kind != "playlists" } ?: shelves.firstOrNull()
+                val extra = shelves.firstOrNull { it !== used && it.kind != "playlists" }
+                if (extra != null) {
+                    item { ShelfRow(extra.title, extra.items, extra.kind, onOpen) }
+                }
+            }
         }
     }
 }
@@ -1938,9 +1977,12 @@ private fun SearchScreen(
                 Icon(Icons.Rounded.ChevronRight, contentDescription = null, modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (state.searchPlayed.isNotEmpty()) {
-            item { SectionTitle("Terakhir diputar", state.searchPlayed.size) }
-            items(state.searchPlayed, key = { "sp" + it.source.name + it.id }) { t ->
+        // Capped: this list grows with every search result ever played and made the page heavy
+        // to lay out. Ten is enough to pick up where the user left off.
+        val recent = state.searchPlayed.take(10)
+        if (recent.isNotEmpty()) {
+            item { SectionTitle("Terakhir diputar", recent.size) }
+            items(recent, key = { "sp" + it.source.name + it.id }) { t ->
                 TrackRow(t, selected = state.current?.id == t.id, liked = state.liked.any { it.id == t.id && it.source == t.source }, onLike = { onLike(t) }) { onPlay(t) }
             }
         }
@@ -2259,6 +2301,9 @@ private fun ArtistGrid(tracks: List<Track>, selected: List<String>, onToggle: (S
     }
 }
 
+/** Settings sections. Lyrics is its own tab because it now has real options, not one switch. */
+private val SettingsTabs = listOf("Personalize", "Display", "Playback", "Lyrics")
+
 @Composable
 private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState) {
     if (state.editingProfile) {
@@ -2280,9 +2325,8 @@ private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState)
             contentPadding = PaddingValues(horizontal = 20.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            items(listOf("Personalize", "Display", "Playback")) { label ->
-                val i = listOf("Personalize", "Display", "Playback").indexOf(label)
-                Chip(label, tab == i, onClick = { tab = i })
+            items(SettingsTabs) { label ->
+                Chip(label, tab == SettingsTabs.indexOf(label), onClick = { tab = SettingsTabs.indexOf(label) })
             }
         }
         Spacer(Modifier.height(12.dp))
@@ -2347,7 +2391,7 @@ private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState)
                     item { Caption("Floating island") }
                     item { IslandSwitch(vm) }
                 }
-                else -> {
+                2 -> {
                     item { Caption("Audio quality") }
                     item { QualityPicker(state.audioQuality, vm::setAudioQuality) }
                     item { Spacer(Modifier.height(20.dp)) }
@@ -2373,6 +2417,61 @@ private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState)
                         Text(
                             "Spotify tracks are matched to the same recording on YouTube Music and play in full; " +
                                 "the 30-second preview is only the fallback when no match is found.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 20.dp),
+                        )
+                    }
+                }
+                3 -> {
+                    item { Caption("Lyric page") }
+                    item {
+                        Column(Modifier.padding(horizontal = 20.dp)) {
+                            listOf(
+                                "scroll" to "Penuh" to "Lirik selebar layar, satu baris menyala.",
+                                "split" to "Terbagi" to "Info lagu dan bitrate di kiri, lirik di kanan.",
+                            ).forEach { (pair, body) ->
+                                val (value, label) = pair
+                                val sel = state.lyricLayout == value
+                                Row(
+                                    Modifier.fillMaxWidth().clickable { vm.setLyricLayout(value) }
+                                        .padding(vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    RadioButton(selected = sel, onClick = { vm.setLyricLayout(value) })
+                                    Column(Modifier.weight(1f).padding(start = 4.dp)) {
+                                        Text(label, style = MaterialTheme.typography.titleSmall)
+                                        Text(
+                                            body,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    item { Caption("Bitrate") }
+                    item {
+                        // The lyric page shows the bitrate of the stream actually playing, so the
+                        // only setting that can change it is the stream cap.
+                        Column(Modifier.padding(horizontal = 20.dp)) {
+                            Text(
+                                "Angka di halaman lirik diambil dari stream yang sedang diputar. " +
+                                    "Batas kualitas di bawah ini yang menentukan angkanya.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            QualityPicker(state.audioQuality, vm::setAudioQuality)
+                        }
+                    }
+                    item { Caption("Intro") }
+                    item {
+                        Text(
+                            "Lagu yang dibuka dengan percakapan sering punya timestamp lirik yang " +
+                                "tidak cocok. Pakai geser lirik di halaman lirik (-0.5s / +0.5s) untuk " +
+                                "menyamakan, dan offset itu tersimpan per lagu.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 20.dp),

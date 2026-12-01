@@ -32,14 +32,19 @@ class MediaButtonsTest {
         )
     }
 
-    /** The seek buttons were the reason the list exists; they must not be dropped either. */
+    /**
+     * Repeat and shuffle replaced the seek buttons. They are the two modes the lock screen cannot
+     * reach otherwise, and both must be present or the widget silently shows fewer slots.
+     */
     @Test
-    fun theSeekButtonsSurvive() {
-        // SEEK_BACK / SEEK_FORWARD are file-private in PlaybackService, so the values are spelled out.
+    fun theWidgetOffersRepeatAndShuffle() {
         val actions = PlaybackService.mediaButtons()
             .mapNotNull { it.sessionCommand?.customAction }
             .filter { it.isNotEmpty() }
-        assertEquals(listOf("dev.loom.SEEK_BACK", "dev.loom.SEEK_FORWARD"), actions)
+        assertEquals(
+            listOf(PlaybackService.ACTION_REPEAT_CYCLE, PlaybackService.ACTION_SHUFFLE),
+            actions,
+        )
     }
 
     /** Every button needs an icon, or the widget renders an empty slot. */

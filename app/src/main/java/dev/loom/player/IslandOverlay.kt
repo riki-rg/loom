@@ -458,6 +458,8 @@ class IslandOverlay(
             setTextColor(Color.WHITE); textSize = 12f
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
+        // Scrolling, not truncated: the capsule is 152dp wide and most titles do not fit.
+        IslandSpec.marquee(titleView)
         val compactMeta = TextView(ctx).apply {
             this.text = bitrateText
             setTextColor(Color.argb(180, 255, 255, 255)); textSize = 9f
@@ -513,6 +515,8 @@ class IslandOverlay(
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
             setPadding(0, dp(6), 0, 0)
         }
+        // Same reason as the capsule: a long title ended in "…" instead of being readable.
+        IslandSpec.marquee(titleView)
         capsule.addView(titleView)
 
         val artistView = TextView(ctx).apply {
