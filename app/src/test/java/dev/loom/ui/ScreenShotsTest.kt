@@ -422,12 +422,11 @@ class ScreenShotsTest {
         capture("downloads-running")
     }
 
-    /** The default theme must actually be light: a light surface with a blue accent. */
+    /** The default theme is the fixed Midnight Loom identity: dark canvas, coral accent. */
     @Test
-    fun defaultThemeIsLightBlue() {
+    fun defaultThemeIsMidnight() {
         val s = ThemeState()
-        assertTrue("default mode must be light", s.mode == Mode.LIGHT)
-        assertTrue("default accent must be blue", s.palette.label == "Cobalt")
+        assertTrue("default mode must be dark", s.mode == Mode.DARK)
     }
 
     /** The player's single three-dot entry, plus the extras it now carries. */

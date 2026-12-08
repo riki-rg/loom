@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.loom.theme.LoomMono
+import dev.loom.theme.Radius
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.HazeStyle
@@ -64,7 +66,7 @@ import dev.loom.core.Track
 fun Modifier.glass(
     haze: HazeState,
     color: Color = Color.Unspecified,
-    corner: Int = 24,
+    corner: Int = Radius.Hero,
     blur: Int = 24,
     shape: Shape? = null,
 ): Modifier {
@@ -131,7 +133,7 @@ fun CollectionCard(c: Collection, onClick: () -> Unit, fillWidth: Boolean = fals
         fillWidth -> Modifier.fillMaxWidth().aspectRatio(1f)
         else -> Modifier.size(148.dp)
     }
-    val coverShape = RoundedCornerShape(if (c.kind == "track") 14.dp else 20.dp)
+    val coverShape = RoundedCornerShape(if (c.kind == "track") Radius.Row.dp else Radius.Hero.dp)
     Column(
         Modifier
             .then(if (fillWidth) Modifier.fillMaxWidth() else Modifier.width(if (c.kind == "track") 200.dp else 152.dp))
@@ -258,7 +260,16 @@ fun TrackRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(Radius.Card.dp))
+            // The playing row is marked by a 1dp accent ring, not by a shadow: same trick the
+            // cards use, so "active" reads identically everywhere.
+            .then(
+                if (selected) Modifier.border(
+                    1.dp,
+                    MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                    RoundedCornerShape(Radius.Card.dp),
+                ) else Modifier,
+            )
             .clickable(onClick = onClick)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -284,6 +295,13 @@ fun TrackRow(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+            )
+        }
+        if (t.durationMs > 0) {
+            Text(
+                IslandSpec.clock(t.durationMs),
+                style = LoomMono,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         if (onLike != null) {

@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import dev.loom.core.NamedPlaylist
 import dev.loom.core.Track
+import dev.loom.theme.LoomMono
 
 /**
  * Full player. Cover doubles as the lyrics toggle: tap it and the artwork cross-fades into
@@ -186,8 +187,8 @@ fun NowPlayingSheet(
                 ),
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(clock(positionMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Text(clock(durationMs), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(clock(positionMs), style = LoomMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(clock(durationMs), style = LoomMono, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
 
             Spacer(Modifier.height(6.dp))

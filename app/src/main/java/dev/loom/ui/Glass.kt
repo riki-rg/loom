@@ -42,10 +42,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.loom.theme.Radius
 import coil.compose.AsyncImage
 import dev.chrisbanes.haze.HazeState
 
@@ -66,7 +66,7 @@ fun NowPlayingPill(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp)
-            .glass(haze, corner = 26)
+            .glass(haze, corner = Radius.Artwork)
             .clickable(onClick = onClick),
     ) {
         Row(
@@ -214,27 +214,18 @@ fun Chip(
 }
 
 /**
- * Ambient wash behind everything: two soft glows so glass has something to refract.
- * Light mode gets pale blue-white air; dark mode gets the deep tinted night.
+ * Nearly flat canvas. Midnight Loom builds depth from surfaceContainer tiers, not from a coloured
+ * glow, so the wash is a whisper of the accent at the very top and nothing below it — just enough
+ * for the glass chrome to have something to refract.
  */
 @Composable
 fun ambientBrush(primary: Color, secondary: Color): Brush {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.35f
-    return if (dark) {
-        Brush.linearGradient(
-            listOf(
-                primary.copy(alpha = 0.42f),
-                secondary.copy(alpha = 0.18f),
-                Color(0xFF05060A),
-            ),
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(
-                primary.copy(alpha = 0.30f),
-                secondary.copy(alpha = 0.14f),
-                Color.White,
-            ),
-        )
-    }
+    val scheme = MaterialTheme.colorScheme
+    return Brush.verticalGradient(
+        listOf(
+            primary.copy(alpha = 0.07f),
+            scheme.background,
+            scheme.background,
+        ),
+    )
 }

@@ -9,8 +9,9 @@ import androidx.compose.ui.text.font.FontWeight
 import dev.loom.R
 
 /**
- * Space Grotesk for display, Inter for everything else. Both ship as variable fonts; the
- * static weights are not published in google/fonts, so the weight axis is set explicitly.
+ * Space Grotesk for display, Plus Jakarta Sans for everything else, JetBrains Mono for numbers.
+ * All three ship as variable fonts; the weight axis is set explicitly because the static cuts are
+ * not published alongside them.
  */
 @OptIn(ExperimentalTextApi::class)
 private fun variable(id: Int, weight: Int) = Font(
@@ -23,11 +24,18 @@ private fun variable(id: Int, weight: Int) = Font(
 val SpaceGrotesk = FontFamily(
     variable(R.font.space_grotesk_variable, 400),
     variable(R.font.space_grotesk_variable, 500),
+    variable(R.font.space_grotesk_variable, 600),
     variable(R.font.space_grotesk_variable, 700),
 )
 
-val Inter = FontFamily(
-    variable(R.font.inter_variable, 400),
-    variable(R.font.inter_variable, 500),
-    variable(R.font.inter_variable, 600),
+val PlusJakartaSans = FontFamily(
+    variable(R.font.plus_jakarta_sans_variable, 400),
+    variable(R.font.plus_jakarta_sans_variable, 500),
+    variable(R.font.plus_jakarta_sans_variable, 600),
+    variable(R.font.plus_jakarta_sans_variable, 700),
+)
+
+val JetBrainsMono = FontFamily(
+    variable(R.font.jetbrains_mono_variable, 400),
+    variable(R.font.jetbrains_mono_variable, 500),
 )

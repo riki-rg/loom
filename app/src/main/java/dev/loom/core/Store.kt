@@ -57,23 +57,17 @@ class Store(private val ctx: Context) {
         p.edit().putString(key, JSONArray(items).toString()).apply()
 
     /**
-     * The chosen look. Stored as three primitives rather than a JSON blob: it is small, and a
-     * missing key must fall back to the default instead of throwing.
+     * The chosen look. Only the mode is stored now: the palette is fixed, so there is nothing
+     * else to persist.
      */
     var theme: dev.loom.theme.ThemeState
         get() = dev.loom.theme.ThemeState(
-            palette = runCatching {
-                dev.loom.theme.Palette.valueOf(p.getString("theme_palette", null) ?: "")
-            }.getOrDefault(dev.loom.theme.Palette.COBALT),
             mode = runCatching {
                 dev.loom.theme.Mode.valueOf(p.getString("theme_mode", null) ?: "")
-            }.getOrDefault(dev.loom.theme.Mode.LIGHT),
-            customSeed = p.getLong("theme_seed", 0L).takeIf { it != 0L },
+            }.getOrDefault(dev.loom.theme.Mode.DARK),
         )
         set(v) = p.edit()
-            .putString("theme_palette", v.palette.name)
             .putString("theme_mode", v.mode.name)
-            .putLong("theme_seed", v.customSeed ?: 0L)
             .apply()
 
     /** User-selected profile, local to this install. Demographics are optional. */

@@ -11,7 +11,6 @@ import dev.loom.core.Downloads
 import dev.loom.core.Store
 import dev.loom.core.Track
 import dev.loom.theme.Mode
-import dev.loom.theme.Palette
 import dev.loom.theme.ThemeState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -1165,7 +1164,5 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         _theme.value = t
     }
 
-    fun setPalette(p: Palette) { saveTheme(_theme.value.copy(palette = p, customSeed = null)) }
     fun setMode(m: Mode) { saveTheme(_theme.value.copy(mode = m)) }
-    fun setCustomSeed(seed: Long?) { saveTheme(_theme.value.copy(customSeed = seed)) }
 }
