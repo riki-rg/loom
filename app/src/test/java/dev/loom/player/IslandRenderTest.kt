@@ -249,8 +249,9 @@ class IslandRenderTest {
         assert(corner == android.graphics.Color.MAGENTA) {
             "corner is not transparent: #${Integer.toHexString(corner)} — the card is painted square"
         }
-        // The card body is black, not a tint of the cover. Sampled away from the thumbnail.
-        val body = bmp.getPixel(w - 4, 4)
+        // The card body is black, not a tint of the cover. Sampled on the top edge between the
+        // rounded corners and away from the thumbnail.
+        val body = bmp.getPixel(w / 2, 2)
         assert(android.graphics.Color.red(body) < 24 && android.graphics.Color.blue(body) < 24) {
             "the card is not black: #${Integer.toHexString(body)}"
         }
