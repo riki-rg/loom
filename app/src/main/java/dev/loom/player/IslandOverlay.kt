@@ -6,35 +6,36 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.Paint
-import android.view.MotionEvent
-import android.graphics.Matrix
 import android.graphics.Typeface
 import android.graphics.PixelFormat
 import android.graphics.RectF
 import android.graphics.drawable.GradientDrawable
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.provider.Settings
 import android.view.Gravity
-import android.animation.ValueAnimator
-import android.view.animation.DecelerateInterpolator
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.animation.ValueAnimator
 import dev.loom.core.LyricLine
-import dev.loom.MainActivity
 import dev.loom.core.Track
 import dev.loom.ui.IslandSpec
 import kotlin.math.sin
 
 /**
- * The floating capsule over other apps. One window, added and removed by [PlaybackService].
+ * The floating island over other apps: a black pill that grows into a black card, the way iOS
+ * draws its Dynamic Island. One window, added and removed by [PlaybackService].
  *
  * Plain views on purpose: a `TYPE_APPLICATION_OVERLAY` window has no Activity, so Compose would
- * need a lifecycle owner and saved-state registry just to draw one row.
+ * need a lifecycle owner and saved-state registry just to draw two rows.
+ *
+ * The card is always pure black with white ink, never a tint of the cover: that is what makes it
+ * read as the island rather than as a music widget. The cover's colour is borrowed by the
+ * waveform only.
  *
  * Lock screen: the window carries `FLAG_SHOW_WHEN_LOCKED`, which OEMs honour inconsistently. The
  * guaranteed lock-screen surface stays the media notification, which Android renders there itself.
@@ -51,7 +52,7 @@ internal const val REPEAT_ONE_GLYPH = "\u21A9"
 
 class IslandOverlay(
     private val ctx: Context,
-    /** Live (position, duration) in ms. Read on every tick, so the clock and ring actually move. */
+    /** Live (position, duration) in ms. Read on every tick, so the clock and wave actually move. */
     private val live: () -> Pair<Long, Long> = { 0L to 0L },
     /** 0 = off, 1 = repeat all, 2 = repeat one. Read on every tick, like [live]. */
     private val modeOf: () -> Int = { 0 },
@@ -59,28 +60,30 @@ class IslandOverlay(
     private val shuffled: () -> Boolean = { false },
     /** The cover's most vivid colour, or 0 while it is still being read. */
     private val accentOf: () -> Int = { 0 },
-    /** The poster itself, drawn behind the card so the island belongs to the song. */
+    /** The poster itself, drawn as the island's thumbnail. */
     private val coverOf: () -> android.graphics.Bitmap? = { null },
 ) {
 
-    /** Falls back to a neutral tint until the cover's own colour arrives. */
-    private var accent = Color.rgb(120, 170, 255)
+    /** Falls back to the Midnight Loom coral until the cover's own colour arrives. */
+    private var accent = IslandSpec.ACCENT_FALLBACK
 
     private val wm = ctx.getSystemService(Context.WINDOW_SERVICE) as WindowManager
     private val density = ctx.resources.displayMetrics.density
+    private val handler = Handler(Looper.getMainLooper())
+
     private fun landscape() = ctx.resources.configuration.orientation ==
         android.content.res.Configuration.ORIENTATION_LANDSCAPE
 
     /**
-     * Whether the status-bar strip the capsule borrows in landscape is actually on screen.
+     * Whether the status-bar strip the pill borrows in landscape is actually on screen.
      *
      * `shortcut:` the overlay has no view of the foreground app, so this reads the display's own
      * insets. It is the closest signal available without an accessibility service; when it is
-     * wrong the capsule merely sits over the app's top edge instead of disappearing.
+     * wrong the pill merely sits over the app's top edge instead of disappearing.
      */
     /**
      * The orientation the window was built for. The layout params carry gravity, flags and y,
-     * and none of them are recomputed by the system on rotation — so a capsule built in portrait
+     * and none of them are recomputed by the system on rotation — so a pill built in portrait
      * kept sitting below the status bar in landscape and never moved into the strip.
      */
     private var builtLandscape: Boolean? = null
@@ -94,6 +97,7 @@ class IslandOverlay(
             .getInsets(android.view.WindowInsets.Type.statusBars())
         insets.top > 0
     }.getOrDefault(true)
+
     private fun dp(v: Int) = (v * density).toInt()
 
     /** Height of the status-bar strip, so a portrait card can sit below it instead of under it. */
@@ -112,17 +116,20 @@ class IslandOverlay(
     internal var root: LinearLayout? = null
     /** Exposed so a test can assert the flags and position the window was built with. */
     internal var params: WindowManager.LayoutParams? = null
-    private var disc: DiscView? = null
+
+    private var artView: ImageView? = null
     private var title: TextView? = null
     private var time: TextView? = null
     private var lyric: TextView? = null
-    private var bitrate: TextView? = null
     private var waveView: IslandWave? = null
     private var artistViewRef: TextView? = null
     private var totalView: TextView? = null
     private var shuffleView: TextView? = null
     private var repeatView: TextView? = null
     private var playView: TextView? = null
+    /** Every transport glyph, so the accent can be re-applied to all of them at once. */
+    private var transportViews: List<TextView> = emptyList()
+
     private var expanded = false
     private var lyrics: List<LyricLine> = emptyList()
     private var bitrateText: String = ""
@@ -133,15 +140,20 @@ class IslandOverlay(
     private var playing = false
     private var positionMs = 0L
     private var durationMs = 0L
-    private var discRotation = 0f
 
+    private fun now() = android.os.SystemClock.uptimeMillis()
+
+    /**
+     * The only place the tick chain is rescheduled. Expand/collapse must not post their own copy:
+     * doing that used to leave two chains running, which doubled the wave speed and the position
+     * polling for the rest of the session.
+     */
     private val tick = object : Runnable {
         override fun run() {
             live().let { (pos, dur) -> positionMs = pos; durationMs = dur }
-            if (playing) discRotation = (discRotation + 12f) % 360f
-            if (expanded && android.os.SystemClock.uptimeMillis() - lastInteraction > 5_000) collapse()
+            if (expanded && now() - lastInteraction > IDLE_COLLAPSE_MS) collapse()
             push()
-            if (playing || expanded) Handler(Looper.getMainLooper()).postDelayed(this, 250)
+            if (playing || expanded) handler.postDelayed(this, 250)
         }
     }
 
@@ -154,23 +166,38 @@ class IslandOverlay(
         // Rotation changes gravity, flags and y, none of which the system recomputes. Rebuild once
         // when the orientation differs from the one this window was built for.
         if (root != null && builtLandscape != landscape()) {
-            Handler(Looper.getMainLooper()).removeCallbacks(tick)
+            handler.removeCallbacks(tick)
+            // A running morph would keep writing layout into the view being removed.
+            morph?.cancel(); morph = null
             root?.let { runCatching { wm.removeView(it) } }
             root = null; params = null; expanded = false
         }
         // Rebuilding an attached window would stack a second one on top and leak the first.
         if (root == null) build()
+        // The strip can change height without an orientation change (foldables, immersive apps),
+        // and the layout params are not recomputed by the system.
+        syncY()
         push()
-        val h = Handler(Looper.getMainLooper())
-        h.removeCallbacks(tick)
+        handler.removeCallbacks(tick)
         // Landscape borrows the status-bar strip. When the system hides that strip (full-screen
-        // video, a game) the capsule must leave with it instead of floating over the content.
+        // video, a game) the pill must leave with it instead of floating over the content.
         // A report of "hidden" is only believed after the strip has been seen: a device that
         // never reports insets must not lose its island.
         val barVisible = statusBarVisible()
         if (barVisible) sawStatusBar = true
         if (landscape() && sawStatusBar && !barVisible) { hide(); return }
-        if (isPlaying || expanded) h.postDelayed(tick, 250)
+        if (isPlaying || expanded) handler.postDelayed(tick, 250)
+    }
+
+    /** Re-anchors a portrait window when the status-bar height changed since it was built. */
+    private fun syncY() {
+        val lp = params ?: return
+        val root = root ?: return
+        if (landscape()) return
+        val want = IslandSpec.topPx(density, statusBarInsetPx())
+        if (lp.y == want) return
+        lp.y = want
+        runCatching { wm.updateViewLayout(root, lp) }
     }
 
     fun updateLyrics(lines: List<LyricLine>) {
@@ -184,18 +211,19 @@ class IslandOverlay(
     }
 
     private fun expand() {
-        if (expanded) { lastInteraction = android.os.SystemClock.uptimeMillis(); return }
-        expanded = true
-        lastInteraction = android.os.SystemClock.uptimeMillis()
+        // The flag is set only once the window is known to exist: an early return used to leave
+        // expanded == true with compact content, so the next tap never expanded again.
         val root = root ?: return
         val lp = params ?: return
+        if (expanded) { lastInteraction = now(); return }
+        expanded = true
+        lastInteraction = now()
+        clearRefs()
         root.removeAllViews()
         buildContent(root, true)
         // The new content fades and lifts in while the window grows, so nothing snaps into place.
         root.alpha = 0f
         morph?.cancel()
-        Handler(Looper.getMainLooper()).removeCallbacks(tick)
-        Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.EXPANDED_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
@@ -210,12 +238,14 @@ class IslandOverlay(
                 lp.width = (startW + (endW - startW) * f).toInt()
                 lp.height = (startH + (endH - startH) * f).toInt()
                 // The radius follows the growth, so the corners never look wrong mid-animation.
-                root.background = capsuleBackground(26f - 10f * f)
-                root.alpha = f
+                root.background = capsuleBackground(IslandSpec.RADIUS_DP + (28 - IslandSpec.RADIUS_DP) * f)
+                root.alpha = f.coerceIn(0f, 1f)
                 runCatching { wm.updateViewLayout(root, lp) }
             }
             start()
         }
+        // A paused player has no tick chain, but the wave still has to animate while expanded.
+        if (!playing) handler.postDelayed(tick, 250)
         push()
     }
 
@@ -226,12 +256,11 @@ class IslandOverlay(
         expanded = false
         val root = root ?: return
         val lp = params ?: return
+        clearRefs()
         // Collapse is quicker than expand and never overshoots: leaving should feel decisive.
         root.removeAllViews()
         buildContent(root, false)
         morph?.cancel()
-        Handler(Looper.getMainLooper()).removeCallbacks(tick)
-        if (playing) Handler(Looper.getMainLooper()).postDelayed(tick, 250)
         val startW = lp.width
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
@@ -244,115 +273,76 @@ class IslandOverlay(
                 val f = a.animatedValue as Float
                 lp.width = (startW + (endW - startW) * f).toInt()
                 lp.height = (startH + (endH - startH) * f).toInt()
-                root.background = capsuleBackground(16f + 10f * f)
-                root.alpha = f
+                root.background = capsuleBackground(28f + (IslandSpec.RADIUS_DP - 28) * f)
+                root.alpha = f.coerceIn(0f, 1f)
                 runCatching { wm.updateViewLayout(root, lp) }
             }
             start()
         }
+        // No reschedule here: [tick] owns the chain and keeps it alive while playing.
         push()
     }
 
     /**
-     * A dark tint of the cover's own colour, so the card belongs to the poster it is playing.
-     * Kept dark enough that white text stays readable on any artwork.
+     * Pure black, always. The island is a hole in the screen, not a coloured card, so it never
+     * borrows the poster's colour — only the waveform does.
      */
-    /**
-     * The poster as the card's background, under a scrim dark enough that the text survives.
-     *
-     * `shortcut:` no blur. An overlay window cannot blur what is behind it below API 31, and
-     * RenderEffect on the cover would cost a full-size pass every repaint. The scrim is what
-     * keeps the text readable, so a sharp poster is a deliberate trade.
-     */
-    /** Enough poster to recognise the song, dark enough that white text still clears 4.5:1. */
-    private val SCRIM_ALPHA = 150
-
-    private fun capsuleBackground(radiusDp: Float): android.graphics.drawable.Drawable {
-        val card = IslandContrast.cardColor(accentOf())
-        val cover = coverOf()
-        val radius = dp(radiusDp.toInt()).toFloat()
-        if (cover == null) return GradientDrawable().apply {
-            cornerRadius = radius
-            setColor(card)
-        }
-        // A LayerDrawable paints a bitmap square: the corners stayed sharp against the rounded
-        // card. This draws the poster into the same rounded rect the card uses.
-        return PosterCard(cover, radius, card, SCRIM_ALPHA)
-    }
-
-    /** The cover, centre-cropped into a rounded rect, with the card's scrim on top. */
-    private class PosterCard(
-        private val cover: android.graphics.Bitmap,
-        private val radius: Float,
-        private val card: Int,
-        private val scrimAlpha: Int,
-    ) : android.graphics.drawable.Drawable() {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        private val rect = RectF()
-        private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(scrimAlpha, Color.red(card), Color.green(card), Color.blue(card))
+    private fun capsuleBackground(radiusDp: Float): android.graphics.drawable.Drawable =
+        GradientDrawable().apply {
+            cornerRadius = dp(radiusDp.toInt()).toFloat()
+            setColor(IslandSpec.CARD)
         }
 
-        override fun draw(canvas: Canvas) {
-            rect.set(bounds)
-            canvas.save()
-            canvas.clipPath(Path().apply { addRoundRect(rect, radius, radius, Path.Direction.CW) })
-            // Centre-crop: the card is wider than tall, so the cover is scaled to fill, not stretch.
-            val scale = maxOf(rect.width() / cover.width, rect.height() / cover.height)
-            val dw = cover.width * scale
-            val dh = cover.height * scale
-            val dst = RectF(
-                rect.centerX() - dw / 2f,
-                rect.centerY() - dh / 2f,
-                rect.centerX() + dw / 2f,
-                rect.centerY() + dh / 2f,
-            )
-            canvas.drawBitmap(cover, null, dst, paint)
-            canvas.drawRect(rect, scrimPaint)
-            canvas.restore()
-        }
-
-        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
-        override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) { paint.colorFilter = colorFilter }
-        @Deprecated("Deprecated in Java")
-        override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
+    /** Drops every reference into the view tree that is about to be thrown away. */
+    private fun clearRefs() {
+        artView = null; title = null; time = null; lyric = null
+        waveView = null; artistViewRef = null; totalView = null
+        shuffleView = null; repeatView = null; playView = null
+        transportViews = emptyList()
     }
 
     /** Detaches the view but keeps it, so a test can measure and draw it. */
     internal fun detachForTest() {
-        Handler(Looper.getMainLooper()).removeCallbacks(tick)
+        handler.removeCallbacks(tick)
         root?.let { runCatching { wm.removeView(it) } }
     }
 
     fun hide() {
-        Handler(Looper.getMainLooper()).removeCallbacks(tick)
+        handler.removeCallbacks(tick)
+        // An in-flight morph would keep calling updateViewLayout on a removed view.
+        morph?.cancel(); morph = null
         root?.let { runCatching { wm.removeView(it) } }
         root = null
         params = null
         // Without this the queued tick kept writing into detached views.
         track = null
         builtLandscape = null
-        // A capsule hidden while expanded would come back unclickable: the click handler would
+        // A pill hidden while expanded would come back unclickable: the click handler would
         // see expanded == true and only refresh the timer, while collapse() has no root to act on.
         expanded = false
+        clearRefs()
     }
 
     private fun push() {
         val t = track ?: return
         title?.text = t.title
-        artistViewRef?.text = t.artist
+        // Bitrate rides along on the artist line: it is real information about the stream and
+        // the card has no room for a third row.
+        artistViewRef?.text = listOfNotNull(
+            t.artist.takeIf { it.isNotBlank() },
+            bitrateText.takeIf { it.isNotBlank() },
+        ).joinToString("  \u00B7  ")
         // The reference writes the time with a dot, not a colon.
         time?.text = dotClock(positionMs)
         totalView?.text = dotClock(durationMs)
         val lyricIndex = lyrics.indexOfLast { it.start * 1000 <= positionMs }
-        lyric?.text = lyrics.getOrNull(lyricIndex)?.text ?: "♪  Sedang diputar"
-        bitrate?.text = bitrateText
-        disc?.apply {
-            spinning = playing
-            recordAngle = discRotation
-            progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
-            invalidate()
-        }
+        lyric?.text = lyrics.getOrNull(lyricIndex)?.text ?: "\u266A  Sedang diputar"
+        // The accent must be refreshed before it is applied, or the wave lags one tick behind
+        // the cover it belongs to. Lifted onto black, since the card is never tinted.
+        accentOf().takeIf { it != 0 }?.let { accent = IslandContrast.onBlack(it) }
+        // The thumbnail only changes when the track does; setting it every 250ms would re-upload
+        // the bitmap to the GPU four times a second.
+        coverOf()?.let { bmp -> artView?.takeIf { it.tag != t.id }?.let { it.setImageBitmap(bmp); it.tag = t.id } }
         waveView?.apply {
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             phase = positionMs / 1000f
@@ -360,12 +350,14 @@ class IslandOverlay(
             tint = accent
             invalidate()
         }
-        accentOf().takeIf { it != 0 }?.let { accent = it }
         // The two repeat buttons mirror the player's real mode, so they cannot drift from it.
         val mode = modeOf()
-        shuffleView?.setTextColor(if (shuffled()) accent else Color.WHITE)
+        val onAccent = accent
+        val ink = IslandContrast.textColor(IslandSpec.CARD)
+        transportViews.forEach { it.setTextColor(ink) }
+        shuffleView?.setTextColor(if (shuffled()) onAccent else ink)
         // One button, tinted when either repeat mode is on; the glyph carries which one.
-        repeatView?.setTextColor(if (mode != 0) accent else Color.WHITE)
+        repeatView?.setTextColor(if (mode != 0) onAccent else ink)
         repeatView?.text = when (mode) {
             1 -> REPEAT_ALL_GLYPH
             2 -> REPEAT_ONE_GLYPH
@@ -379,14 +371,13 @@ class IslandOverlay(
         val capsule = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            background = capsuleBackground(26f)
-            setPadding(dp(8), 0, dp(8), 0)
+            background = capsuleBackground(IslandSpec.RADIUS_DP.toFloat())
             var downY = 0f
             setOnTouchListener { view, event ->
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         downY = event.rawY
-                        if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis()
+                        if (expanded) lastInteraction = now()
                         true
                     }
                     android.view.MotionEvent.ACTION_UP -> {
@@ -394,16 +385,19 @@ class IslandOverlay(
                         if (expanded && swipe) collapse() else view.performClick()
                         true
                     }
+                    // A cancelled gesture is not a tap, but the stream is still ours.
                     android.view.MotionEvent.ACTION_CANCEL -> true
-                    else -> expanded
+                    else -> true
                 }
             }
-            setOnClickListener { if (expanded) lastInteraction = android.os.SystemClock.uptimeMillis() else expand() }
+            setOnClickListener { if (expanded) lastInteraction = now() else expand() }
             // The expanded panel is taller than a comfortable swipe target, so the gesture is read
             // on the root and the children must not consume it.
             isClickable = true
         }
         root = capsule
+        // Padding belongs to the content builder; setting it here too meant the compact row
+        // silently overrode the value below.
         buildContent(capsule, false)
         val screenDp = ctx.resources.configuration.screenWidthDp
         val width = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(screenDp)))
@@ -419,7 +413,7 @@ class IslandOverlay(
             // Clear the status bar. Anchoring at the physical top put the card underneath it,
             // which clipped the rounded top edge and the "Speaker ponsel" chip.
             y = IslandSpec.topPx(density, statusBarInsetPx())
-            // In landscape the status bar is gone, so its strip is dead space the capsule can
+            // In landscape the status bar is gone, so its strip is dead space the pill can
             // live in — it stays out of the way until tapped, like a notification pulled down.
             // Reaching into that strip needs both flags; without them the window is pushed below.
             // shortcut: an overlay cannot dock inside the real notification shade, so this only
@@ -430,11 +424,21 @@ class IslandOverlay(
                 y = 0
             }
         }
-        runCatching { wm.addView(capsule, lp) }.onFailure { root = null; return }
+        runCatching { wm.addView(capsule, lp) }.onFailure {
+            root = null
+            // A stale orientation flag would make the next show() take the rebuild path and
+            // skip re-adding the window.
+            builtLandscape = null
+            return
+        }
         params = lp
         builtLandscape = landscape()
     }
 
+    /**
+     * Two states, like the real island: a black pill carrying only the art and a live waveform,
+     * and a black card that adds title, scrubber, lyric and transport.
+     */
     private fun buildContent(capsule: LinearLayout, large: Boolean) {
         if (large) {
             buildExpanded(capsule)
@@ -443,100 +447,96 @@ class IslandOverlay(
         }
         capsule.orientation = LinearLayout.HORIZONTAL
         capsule.gravity = Gravity.CENTER_VERTICAL
-        capsule.setPadding(dp(6), 0, dp(6), 0)
-        val discView = DiscView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(24), dp(24))
-        }
-        capsule.addView(discView)
-        capsule.addView(spacer(dp(4)))
+        capsule.setPadding(dp(5), 0, dp(8), 0)
 
-        val text = LinearLayout(ctx).apply {
-            orientation = LinearLayout.VERTICAL
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        val art = ImageView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            background = capsuleBackground(8f)
         }
-        val titleView = TextView(ctx).apply {
-            setTextColor(Color.WHITE); textSize = 12f
-            maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        // Scrolling, not truncated: the capsule is 152dp wide and most titles do not fit.
-        IslandSpec.marquee(titleView)
-        val compactMeta = TextView(ctx).apply {
-            this.text = bitrateText
-            setTextColor(Color.argb(180, 255, 255, 255)); textSize = 9f
-            maxLines = 1
-            ellipsize = android.text.TextUtils.TruncateAt.END
-        }
-        text.addView(titleView)
-        text.addView(compactMeta)
-        capsule.addView(text)
+        capsule.addView(art)
+        capsule.addView(spacer(dp(8)))
 
-        bitrate = compactMeta
-        disc = discView; title = titleView; time = null; lyric = null
+        // No title in the pill: the real island shows state, not text. The waveform is the state.
+        val wave = IslandWave(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(0, dp(20), 1f)
+            knob = false
+        }
+        capsule.addView(wave)
+
+        artView = art
+        waveView = wave
+        title = null; time = null; lyric = null
     }
 
     /**
-     * The expanded panel, matched to the reference: frosted card, output chip, title, artist,
-     * one wavy progress line with a knob, both timestamps, five transport controls.
+     * The expanded panel: thumbnail and metadata, one scrubber, the lyric line, both timestamps
+     * and five transport controls — on black, so the ink never depends on the artwork.
      *
      * `shortcut:` the wave is drawn from the playback position, not decoded from audio. An overlay
      * window has no app context to reach the download cache and a decode would stall the tick.
      * Upgrade by passing peaks down from the service, which does have the context.
      */
     private fun buildExpanded(capsule: LinearLayout) {
-        // Every text colour comes from the card, never hard-coded: a bright poster would
-        // otherwise leave white text at ~2:1.
-        val card = IslandContrast.cardColor(accentOf())
-        val ink = IslandContrast.textColor(card)
-        val inkMuted = IslandContrast.mutedColor(card)
+        val ink = IslandContrast.textColor(IslandSpec.CARD)
+        val inkMuted = IslandContrast.mutedColor(IslandSpec.CARD)
         capsule.orientation = LinearLayout.VERTICAL
         capsule.gravity = Gravity.CENTER_HORIZONTAL
-        capsule.setPadding(dp(18), dp(14), dp(18), dp(10))
+        capsule.setPadding(dp(16), dp(14), dp(16), dp(10))
 
         val head = LinearLayout(ctx).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        // No block behind the chip: in the reference it floats on the card.
-        val chip = LinearLayout(ctx).apply { gravity = Gravity.CENTER_VERTICAL }
-        chip.addView(TextView(ctx).apply {
-            text = "\u25CF"; setTextColor(inkMuted); textSize = 9f
-            setPadding(0, 0, dp(5), 0)
-        })
-        chip.addView(TextView(ctx).apply {
-            text = outputLabel(); setTextColor(ink); textSize = 11f
-        })
-        head.addView(chip)
-        head.addView(View(ctx).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) })
-        capsule.addView(head)
+        val art = ImageView(ctx).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            clipToOutline = true
+            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
+            background = capsuleBackground(14f)
+        }
+        head.addView(art)
+        head.addView(spacer(dp(12)))
 
+        val meta = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
         val titleView = TextView(ctx).apply {
-            setTextColor(ink); textSize = 17f
+            setTextColor(ink); textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(6), 0, 0)
         }
-        // Same reason as the capsule: a long title ended in "…" instead of being readable.
+        // Scrolling, not truncated: most titles do not fit the card's text column.
         IslandSpec.marquee(titleView)
-        capsule.addView(titleView)
-
         val artistView = TextView(ctx).apply {
             setTextColor(inkMuted); textSize = 12f
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
         }
-        capsule.addView(artistView)
+        meta.addView(titleView)
+        meta.addView(artistView)
+        head.addView(meta)
+        capsule.addView(head)
 
         val wave = IslandWave(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, dp(30),
-            ).apply { topMargin = dp(6) }
-            onSeek = { f -> send(PlaybackService.ACTION_SEEK, (f * durationMs).toLong()) }
+            ).apply { topMargin = dp(8) }
+            onSeek = { f ->
+                // Dragging the scrubber counts as interaction, or the 5s idle collapse would
+                // pull the panel out from under the finger mid-seek.
+                lastInteraction = now()
+                send(PlaybackService.ACTION_SEEK, (f * durationMs).toLong())
+            }
         }
         capsule.addView(wave)
 
         val lyricView = TextView(ctx).apply {
             setTextColor(ink); textSize = 11f
             maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END
-            setPadding(0, dp(3), 0, 0)
+            setPadding(0, dp(4), 0, 0)
         }
         capsule.addView(lyricView)
 
@@ -564,8 +564,6 @@ class IslandOverlay(
             ).apply { topMargin = dp(2) }
         }
         // Five controls, the set a player actually needs: shuffle, repeat, previous, play, next.
-        // Repeat used to be two buttons (all / one) and the queue had a sixth; the glyph also used
-        // to be a plain left arrow, which read as "back" rather than "shuffle".
         val shuffle = actionButton(SHUFFLE_GLYPH, "Acak") { send(PlaybackService.ACTION_SHUFFLE) }
         val repeat = actionButton(REPEAT_OFF_GLYPH, "Ulangi") {
             send(PlaybackService.ACTION_REPEAT_CYCLE)
@@ -573,13 +571,14 @@ class IslandOverlay(
         val prev = actionButton("\u25C0\u25C0", "Sebelumnya") { send(PlaybackService.ACTION_PREV) }
         val play = actionButton("\u2759\u2759", "Putar") { send(PlaybackService.ACTION_TOGGLE) }
         val next = actionButton("\u25B6\u25B6", "Berikutnya") { send(PlaybackService.ACTION_NEXT) }
-        listOf(shuffle, repeat, prev, play, next).forEach { row.addView(it) }
+        transportViews = listOf(shuffle, repeat, prev, play, next)
+        transportViews.forEach { row.addView(it) }
         shuffleView = shuffle
         capsule.addView(row)
 
+        artView = art
         title = titleView; time = elapsed; lyric = lyricView
         artistViewRef = artistView; totalView = total
-        disc = null
         waveView = wave
         repeatView = repeat
         playView = play
@@ -590,27 +589,18 @@ class IslandOverlay(
         TextView(ctx).apply {
             text = glyph
             contentDescription = label
-            setTextColor(IslandContrast.textColor(IslandContrast.cardColor(accentOf())))
+            // Colour is re-applied every push, so a late accent cannot leave a stale glyph.
+            setTextColor(IslandContrast.textColor(IslandSpec.CARD))
             textSize = 19f
             gravity = Gravity.CENTER
             layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f)
-            setOnClickListener { onClick() }
+            setOnClickListener {
+                // Tapping a control is interaction too; without this the panel could collapse
+                // immediately after the tap.
+                lastInteraction = now()
+                onClick()
+            }
         }
-
-    private fun outputLabel(): String {
-        val am = ctx.getSystemService(Context.AUDIO_SERVICE) as android.media.AudioManager
-        val type = am.getDevices(android.media.AudioManager.GET_DEVICES_OUTPUTS)
-            .firstOrNull { it.isSink && it.type != android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER }
-            ?.type
-        return when (type) {
-            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_A2DP,
-            android.media.AudioDeviceInfo.TYPE_BLUETOOTH_SCO -> "Bluetooth"
-            android.media.AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
-            android.media.AudioDeviceInfo.TYPE_WIRED_HEADSET -> "Headphone"
-            android.media.AudioDeviceInfo.TYPE_USB_HEADSET -> "Headset USB"
-            else -> "Speaker ponsel"
-        }
-    }
 
     private fun dotClock(ms: Long): String {
         val s = (ms / 1000).coerceAtLeast(0)
@@ -631,69 +621,21 @@ class IslandOverlay(
         )
     }
 
-    /** Vinyl: grooves, label, and a progress ring on the rim so the island needs no bar. */
-    private class DiscView(ctx: Context) : View(ctx) {
-        var progress = 0f
-        var spinning = false
-        var recordAngle = 0f
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val rect = RectF()
-
-        override fun onDraw(canvas: Canvas) {
-            val r = rect.apply { set(0f, 0f, width.toFloat(), height.toFloat()) }
-            val c = width / 2f
-            val radius = c - stroke()
-            paint.style = Paint.Style.FILL
-            paint.color = Color.rgb(28, 28, 32)
-            canvas.drawCircle(c, c, radius, paint)
-            paint.color = Color.rgb(16, 16, 19)
-            canvas.drawCircle(c, c, radius * 0.68f, paint)
-            paint.color = Color.rgb(70, 120, 220)
-            canvas.drawCircle(c, c, radius * 0.30f, paint)
-            paint.color = Color.BLACK
-            canvas.drawCircle(c, c, radius * 0.08f, paint)
-            // Center label follows the record: a music-note glyph, not a generic blue dot.
-            paint.style = Paint.Style.FILL
-            paint.color = Color.WHITE
-            paint.textAlign = Paint.Align.CENTER
-            paint.typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            paint.textSize = radius * 0.48f
-            canvas.save()
-            canvas.rotate(recordAngle, c, c)
-            canvas.drawText("♫", c, c + paint.textSize * 0.34f, paint)
-            canvas.restore()
-
-            // Track ring, then the played arc.
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = stroke()
-            paint.strokeCap = Paint.Cap.ROUND
-            paint.color = Color.argb(60, 255, 255, 255)
-            val inset = RectF(r)
-            inset.inset(stroke() / 2, stroke() / 2)
-            canvas.drawArc(inset, -90f, 360f, false, paint)
-            if (progress > 0f) {
-                paint.color = Color.WHITE
-                canvas.drawArc(inset, -90f, 360f * progress, false, paint)
-            }
-        }
-
-        private fun stroke() = resources.displayMetrics.density * 2.2f
-    }
-
     /**
      * One progress line: a hairline track, the played part drawn as a thick soft wave, and a round
-     * knob at the seam. Matches the reference, which is a wavy bar rather than separate bars.
+     * knob at the seam. The pill hides the knob and thins the wave.
      */
     private class IslandWave(ctx: Context) : View(ctx) {
         var progress = 0f
         var phase = 0f
         var active = false
+        var knob = true
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
             style = Paint.Style.STROKE
         }
         private val path = Path()
-        var tint = Color.rgb(245, 190, 205)
+        var tint = IslandSpec.ACCENT_FALLBACK
         /** Fired with a fraction of the track while the user drags, and again on release. */
         var onSeek: ((Float) -> Unit)? = null
 
@@ -712,24 +654,28 @@ class IslandOverlay(
                 var x = 0f
                 path.moveTo(0f, mid)
                 while (x <= seam) {
-                    val y = mid + sin(x * 0.09f + phase * 2.4f) * dp(if (active) 3.2f else 2.2f)
-                    path.lineTo(x, y)
+                    val amp = if (knob) dp(if (active) 3.2f else 2.2f) else dp(if (active) 2.6f else 1.8f)
+                    path.lineTo(x, mid + sin(x * 0.09f + phase * 2.4f) * amp)
                     x += step
                 }
-                paint.strokeWidth = dp(3.4f)
+                paint.strokeWidth = dp(if (knob) 3.4f else 2.4f)
                 paint.color = tint
                 canvas.drawPath(path, paint)
             }
 
-            val r = dp(4.5f)
-            paint.style = Paint.Style.FILL
-            paint.color = tint
-            canvas.drawCircle(seam.coerceIn(r, width - r), mid, r, paint)
-            paint.style = Paint.Style.STROKE
+            if (knob) {
+                val r = dp(4.5f)
+                paint.style = Paint.Style.FILL
+                paint.color = tint
+                canvas.drawCircle(seam.coerceIn(r, width - r), mid, r, paint)
+                paint.style = Paint.Style.STROKE
+            }
         }
 
         @SuppressLint("ClickableViewAccessibility")
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean {
+            // The pill is a tap target, not a scrubber; only the expanded card seeks.
+            if (!knob) return false
             when (event.actionMasked) {
                 android.view.MotionEvent.ACTION_DOWN,
                 android.view.MotionEvent.ACTION_MOVE -> {
@@ -754,4 +700,8 @@ class IslandOverlay(
         private fun dp(v: Float) = v * resources.displayMetrics.density
     }
 
+    private companion object {
+        /** How long an expanded panel stays up without interaction. */
+        const val IDLE_COLLAPSE_MS = 5_000L
+    }
 }
