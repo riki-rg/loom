@@ -1,51 +1,41 @@
 package dev.loom.player
 
 import android.graphics.Color
+import dev.loom.ui.IslandSpec
 
 /**
- * Picks the text colour that stays readable on a tinted card.
- *
- * A poster can be any colour, and a dark tint of a bright yellow cover leaves white text at
- * roughly 2:1 — below the 4.5:1 floor. So the tint is chosen to keep white readable, and only
- * when the poster is too bright for that does the text flip to near-black.
+ * The island is a black pill, so the ink is fixed — but a poster can be any colour and the
+ * waveform borrows it. A deep purple cover gave a wave that vanished into the card, so the accent
+ * is lifted until it reads on black.
  */
 internal object IslandContrast {
 
     /** WCAG AA for normal text. Below this, the pair is not usable. */
     private const val MIN_RATIO = 4.5
 
-    /** How much of the poster colour survives into the card. Dark by default, so white reads. */
-    private const val TINT = 0.22f
-
-    /** The card colour: a dark tint of the cover, so it belongs to the poster being played. */
-    fun cardColor(accent: Int): Int {
-        if (accent == 0) return Color.argb(242, 0, 0, 0)
-        val r = (Color.red(accent) * TINT).toInt()
-        val g = (Color.green(accent) * TINT).toInt()
-        val b = (Color.blue(accent) * TINT).toInt()
-        // If the tinted card is still too bright for white text, darken it until white fits.
-        var out = Color.rgb(r, g, b)
-        var factor = TINT
-        while (ratio(Color.WHITE, out) < MIN_RATIO && factor > 0.02f) {
-            factor -= 0.02f
-            out = Color.rgb(
-                (Color.red(accent) * factor).toInt(),
-                (Color.green(accent) * factor).toInt(),
-                (Color.blue(accent) * factor).toInt(),
-            )
-        }
-        return out
-    }
-
-    /** White on a dark card, near-black on a light one. Whichever the card actually allows. */
-    fun textColor(card: Int): Int =
+    /** White on black clears AA by a wide margin; the check is kept so the constant is real. */
+    fun textColor(card: Int = IslandSpec.CARD): Int =
         if (ratio(Color.WHITE, card) >= MIN_RATIO) Color.WHITE else Color.rgb(16, 16, 18)
 
     /** A dimmed variant that still clears the floor, for the secondary lines. */
-    fun mutedColor(card: Int): Int {
+    fun mutedColor(card: Int = IslandSpec.CARD): Int {
         val base = textColor(card)
-        val dim = if (base == Color.WHITE) Color.argb(255, 210, 210, 214) else Color.argb(255, 70, 70, 76)
+        val dim = if (base == Color.WHITE) Color.rgb(178, 178, 184) else Color.rgb(70, 70, 76)
         return if (ratio(dim, card) >= MIN_RATIO) dim else base
+    }
+
+    /**
+     * Lifts an artwork accent until it reads on black. The hue is kept; only the brightness and a
+     * floor on saturation change, so a muddy or near-black cover still yields a visible wave.
+     */
+    fun onBlack(accent: Int): Int {
+        if (accent == 0) return IslandSpec.ACCENT_FALLBACK
+        val hsv = FloatArray(3)
+        Color.colorToHSV(accent, hsv)
+        hsv[1] = hsv[1].coerceIn(0.35f, 0.9f)
+        hsv[2] = hsv[2].coerceAtLeast(0.75f)
+        val lifted = Color.HSVToColor(hsv)
+        return if (ratio(lifted, IslandSpec.CARD) >= MIN_RATIO) lifted else IslandSpec.ACCENT_FALLBACK
     }
 
     /** WCAG 2.1 contrast ratio between two opaque colours. */

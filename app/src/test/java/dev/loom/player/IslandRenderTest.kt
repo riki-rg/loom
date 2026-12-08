@@ -210,11 +210,12 @@ class IslandRenderTest {
     }
 
     /**
-     * The poster background must be clipped to the card's rounded corners. A LayerDrawable used
-     * to paint it square, which left sharp corners inside a rounded card.
+     * The card must be black and its corners must be transparent. It used to paint the poster
+     * behind the text, which made the island read as a music widget instead of the island, and a
+     * LayerDrawable painted that poster square inside the rounded card.
      */
     @Test
-    fun posterBackgroundIsClippedToTheRoundedCard() {
+    fun cardIsBlackAndRounded() {
         RuntimeEnvironment.setQualifiers("w411dp-h800dp-xhdpi")
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
         ShadowSettings.setCanDrawOverlays(true)
@@ -240,19 +241,20 @@ class IslandRenderTest {
 
         val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        // A distinct backdrop: if the poster leaked into a corner, this colour disappears there.
+        // A distinct backdrop: if the card leaked into a corner, this colour disappears there.
         canvas.drawColor(android.graphics.Color.MAGENTA)
         view.draw(canvas)
 
-        // The very corner pixel must still be the backdrop, because the card is rounded.
         val corner = bmp.getPixel(1, 1)
         assert(corner == android.graphics.Color.MAGENTA) {
-            "corner is not transparent: #${Integer.toHexString(corner)} — the poster is painted square"
+            "corner is not transparent: #${Integer.toHexString(corner)} — the card is painted square"
         }
-        // And the poster must actually be inside, near the middle.
-        val middle = bmp.getPixel(w / 2, h / 2)
-        assert(middle != android.graphics.Color.MAGENTA) { "the card did not paint at all" }
-        println("CORNERS ok: corner=#${Integer.toHexString(corner)} middle=#${Integer.toHexString(middle)}")
+        // The card body is black, not a tint of the cover. Sampled away from the thumbnail.
+        val body = bmp.getPixel(w - 4, 4)
+        assert(android.graphics.Color.red(body) < 24 && android.graphics.Color.blue(body) < 24) {
+            "the card is not black: #${Integer.toHexString(body)}"
+        }
+        println("CARD ok: corner=#${Integer.toHexString(corner)} body=#${Integer.toHexString(body)}")
     }
 
     /**

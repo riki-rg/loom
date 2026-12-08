@@ -224,4 +224,75 @@ class IslandBehaviorTest {
         val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 150f, 15f, 0)
         assertTrue("the progress line refused the touch", wave.onTouchEvent(down))
     }
+
+    /**
+     * Collapsing used to leave `artistViewRef`, `totalView` and the transport buttons pointing at
+     * views that had been removed from the tree, so every tick wrote into detached views and the
+     * whole expanded hierarchy stayed reachable.
+     */
+    @Test
+    fun collapseDropsEveryExpandedViewReference() {
+        ShadowSettings.setCanDrawOverlays(true)
+        val overlay = IslandOverlay(ctx, live = { 0L to 0L })
+        overlay.show(t1, true, 0L, 100_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // Collapse via the swipe the root listener recognises.
+        val root = overlay.root!!
+        val down = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_DOWN, 10f, 300f, 0)
+        root.dispatchTouchEvent(down)
+        val up = android.view.MotionEvent.obtain(0, 0, android.view.MotionEvent.ACTION_UP, 10f, 100f, 0)
+        root.dispatchTouchEvent(up)
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+
+        // The compact pill has no transport row at all; a stale reference would still find one.
+        val views = ArrayList<android.view.View>()
+        fun walk(v: android.view.View) {
+            views.add(v)
+            if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+        }
+        walk(root)
+        val buttons = views.filterIsInstance<android.widget.TextView>().filter {
+            it.contentDescription in setOf("Acak", "Ulangi", "Sebelumnya", "Putar", "Berikutnya")
+        }
+        assertEquals("the transport row survived the collapse", 0, buttons.size)
+    }
+
+    /**
+     * `collapse()` used to post its own copy of the tick while the tick was itself running, which
+     * left two chains alive and doubled the position polling for the rest of the session.
+     */
+    @Test
+    fun collapseDoesNotForkTheTickChain() {
+        ShadowSettings.setCanDrawOverlays(true)
+        var ticks = 0
+        val overlay = IslandOverlay(ctx, live = { ticks++; 0L to 100_000L })
+        overlay.show(t1, true, 0L, 100_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        // Idle past the auto-collapse, then count ticks over a fixed window.
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(5_500))
+        val before = ticks
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(1_000))
+        val perSecond = ticks - before
+        // One chain at 250ms is four reads per second; two chains would be eight.
+        assertTrue("tick chain forked: $perSecond reads in one second", perSecond <= 6)
+    }
+
+    /** A paused player has no tick chain, so expanding must start one or the wave never moves. */
+    @Test
+    fun expandingWhilePausedStillAnimates() {
+        ShadowSettings.setCanDrawOverlays(true)
+        var ticks = 0
+        val overlay = IslandOverlay(ctx, live = { ticks++; 10_000L to 100_000L })
+        overlay.show(t1, false, 10_000L, 100_000L)
+        overlay.root!!.performClick()
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        val before = ticks
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+            .idleFor(java.time.Duration.ofMillis(1_000))
+        assertTrue("no tick while expanded and paused", ticks > before)
+    }
 }
