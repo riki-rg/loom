@@ -17,7 +17,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.animation.ValueAnimator
@@ -117,7 +116,7 @@ class IslandOverlay(
     /** Exposed so a test can assert the flags and position the window was built with. */
     internal var params: WindowManager.LayoutParams? = null
 
-    private var artView: ImageView? = null
+    private var artView: ArtView? = null
     private var title: TextView? = null
     private var time: TextView? = null
     private var lyric: TextView? = null
@@ -151,10 +150,23 @@ class IslandOverlay(
     private val tick = object : Runnable {
         override fun run() {
             live().let { (pos, dur) -> positionMs = pos; durationMs = dur }
-            if (expanded && now() - lastInteraction > IDLE_COLLAPSE_MS) collapse()
             push()
             if (playing || expanded) handler.postDelayed(this, 250)
         }
+    }
+
+    /**
+     * The idle timeout, on its own runnable. It used to be a condition inside [tick], which tied
+     * the collapse to playback: with nothing playing there was no tick, so an expanded panel
+     * never timed out, and every interaction had to remember to refresh a timestamp the tick read.
+     */
+    private val autoCollapse = Runnable { if (expanded) collapse() }
+
+    /** Any interaction restarts the idle clock. */
+    private fun touch() {
+        lastInteraction = now()
+        handler.removeCallbacks(autoCollapse)
+        if (expanded) handler.postDelayed(autoCollapse, IDLE_COLLAPSE_MS)
     }
 
     /** True when the window is on screen, so the service does not add it twice. */
@@ -215,14 +227,15 @@ class IslandOverlay(
         // expanded == true with compact content, so the next tap never expanded again.
         val root = root ?: return
         val lp = params ?: return
-        if (expanded) { lastInteraction = now(); return }
+        if (expanded) { touch(); return }
         expanded = true
-        lastInteraction = now()
         clearRefs()
         root.removeAllViews()
         buildContent(root, true)
-        // The new content fades and lifts in while the window grows, so nothing snaps into place.
-        root.alpha = 0f
+        // The new content fades in while the window grows, so nothing snaps into place. The
+        // start value is not 0: if the animator is cancelled or never gets a frame, a fully
+        // transparent card is worse than no animation at all.
+        root.alpha = 1f
         morph?.cancel()
         val startW = lp.width
         val startH = lp.height
@@ -239,13 +252,23 @@ class IslandOverlay(
                 lp.height = (startH + (endH - startH) * f).toInt()
                 // The radius follows the growth, so the corners never look wrong mid-animation.
                 root.background = capsuleBackground(IslandSpec.RADIUS_DP + (28 - IslandSpec.RADIUS_DP) * f)
-                root.alpha = f.coerceIn(0f, 1f)
+                root.alpha = (0.35f + 0.65f * f).coerceIn(0f, 1f)
                 runCatching { wm.updateViewLayout(root, lp) }
             }
+            // Land exactly on the target even if the last frame was dropped.
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    lp.width = endW; lp.height = endH
+                    root.background = capsuleBackground(28f)
+                    root.alpha = 1f
+                    runCatching { wm.updateViewLayout(root, lp) }
+                }
+            })
             start()
         }
         // A paused player has no tick chain, but the wave still has to animate while expanded.
         if (!playing) handler.postDelayed(tick, 250)
+        touch()
         push()
     }
 
@@ -254,6 +277,7 @@ class IslandOverlay(
     private fun collapse() {
         if (!expanded) return
         expanded = false
+        handler.removeCallbacks(autoCollapse)
         val root = root ?: return
         val lp = params ?: return
         clearRefs()
@@ -265,7 +289,7 @@ class IslandOverlay(
         val startH = lp.height
         val endW = dp(minOf(IslandSpec.COMPACT_WIDTH_DP, IslandSpec.maxWidthDp(ctx.resources.configuration.screenWidthDp)))
         val endH = dp(IslandSpec.COMPACT_HEIGHT_DP)
-        root.alpha = 0f
+        root.alpha = 1f
         morph = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = 220
             interpolator = android.view.animation.AccelerateInterpolator()
@@ -274,9 +298,17 @@ class IslandOverlay(
                 lp.width = (startW + (endW - startW) * f).toInt()
                 lp.height = (startH + (endH - startH) * f).toInt()
                 root.background = capsuleBackground(28f + (IslandSpec.RADIUS_DP - 28) * f)
-                root.alpha = f.coerceIn(0f, 1f)
+                root.alpha = (0.35f + 0.65f * f).coerceIn(0f, 1f)
                 runCatching { wm.updateViewLayout(root, lp) }
             }
+            addListener(object : android.animation.AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: android.animation.Animator) {
+                    lp.width = endW; lp.height = endH
+                    root.background = capsuleBackground(IslandSpec.RADIUS_DP.toFloat())
+                    root.alpha = 1f
+                    runCatching { wm.updateViewLayout(root, lp) }
+                }
+            })
             start()
         }
         // No reschedule here: [tick] owns the chain and keeps it alive while playing.
@@ -309,6 +341,7 @@ class IslandOverlay(
 
     fun hide() {
         handler.removeCallbacks(tick)
+        handler.removeCallbacks(autoCollapse)
         // An in-flight morph would keep calling updateViewLayout on a removed view.
         morph?.cancel(); morph = null
         root?.let { runCatching { wm.removeView(it) } }
@@ -342,7 +375,7 @@ class IslandOverlay(
         accentOf().takeIf { it != 0 }?.let { accent = IslandContrast.onBlack(it) }
         // The thumbnail only changes when the track does; setting it every 250ms would re-upload
         // the bitmap to the GPU four times a second.
-        coverOf()?.let { bmp -> artView?.takeIf { it.tag != t.id }?.let { it.setImageBitmap(bmp); it.tag = t.id } }
+        coverOf()?.let { bmp -> artView?.takeIf { it.tag != t.id }?.let { it.setArt(bmp); it.tag = t.id } }
         waveView?.apply {
             progress = if (durationMs > 0) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
             phase = positionMs / 1000f
@@ -377,7 +410,7 @@ class IslandOverlay(
                 when (event.actionMasked) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         downY = event.rawY
-                        if (expanded) lastInteraction = now()
+                        if (expanded) touch()
                         true
                     }
                     android.view.MotionEvent.ACTION_UP -> {
@@ -390,7 +423,7 @@ class IslandOverlay(
                     else -> true
                 }
             }
-            setOnClickListener { if (expanded) lastInteraction = now() else expand() }
+            setOnClickListener { if (expanded) touch() else expand() }
             // The expanded panel is taller than a comfortable swipe target, so the gesture is read
             // on the root and the children must not consume it.
             isClickable = true
@@ -447,22 +480,22 @@ class IslandOverlay(
         }
         capsule.orientation = LinearLayout.HORIZONTAL
         capsule.gravity = Gravity.CENTER_VERTICAL
-        capsule.setPadding(dp(5), 0, dp(8), 0)
+        // Symmetric, or the pill's content sits visibly off-centre.
+        capsule.setPadding(dp(6), 0, dp(6), 0)
 
-        val art = ImageView(ctx).apply {
-            layoutParams = LinearLayout.LayoutParams(dp(26), dp(26))
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            clipToOutline = true
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            background = capsuleBackground(8f)
+        val art = ArtView(ctx, dp(9).toFloat()).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
         }
         capsule.addView(art)
-        capsule.addView(spacer(dp(8)))
+        capsule.addView(spacer(dp(9)))
 
         // No title in the pill: the real island shows state, not text. The waveform is the state.
         val wave = IslandWave(ctx).apply {
             layoutParams = LinearLayout.LayoutParams(0, dp(20), 1f)
             knob = false
+            // No unplayed hairline in the pill: a 1dp grey line after the wave read as a broken
+            // progress bar, and the real island shows state, not a scrubber.
+            hairline = false
         }
         capsule.addView(wave)
 
@@ -490,12 +523,8 @@ class IslandOverlay(
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
         }
-        val art = ImageView(ctx).apply {
+        val art = ArtView(ctx, dp(14).toFloat()).apply {
             layoutParams = LinearLayout.LayoutParams(dp(52), dp(52))
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            clipToOutline = true
-            outlineProvider = android.view.ViewOutlineProvider.BACKGROUND
-            background = capsuleBackground(14f)
         }
         head.addView(art)
         head.addView(spacer(dp(12)))
@@ -527,7 +556,7 @@ class IslandOverlay(
             onSeek = { f ->
                 // Dragging the scrubber counts as interaction, or the 5s idle collapse would
                 // pull the panel out from under the finger mid-seek.
-                lastInteraction = now()
+                touch()
                 send(PlaybackService.ACTION_SEEK, (f * durationMs).toLong())
             }
         }
@@ -597,7 +626,7 @@ class IslandOverlay(
             setOnClickListener {
                 // Tapping a control is interaction too; without this the panel could collapse
                 // immediately after the tap.
-                lastInteraction = now()
+                touch()
                 onClick()
             }
         }
@@ -622,6 +651,60 @@ class IslandOverlay(
     }
 
     /**
+     * The artwork thumbnail, centre-cropped and clipped to a rounded rect.
+     *
+     * Not an `ImageView` with `clipToOutline`: that flag is ignored in software rendering, so the
+     * corners came out square against the black capsule on any path that draws without a GPU.
+     * Clipping the bitmap into the path costs one extra bitmap per size change and always works.
+     */
+    private class ArtView(ctx: Context, private val radius: Float) : View(ctx) {
+        private var src: android.graphics.Bitmap? = null
+        private var scaled: android.graphics.Bitmap? = null
+        private val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+        private val clip = Path()
+        private val rect = RectF()
+
+        fun setArt(bmp: android.graphics.Bitmap?) {
+            if (src === bmp) return
+            src = bmp
+            scaled = null
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            val bmp = src ?: return
+            val w = width.toFloat()
+            val h = height.toFloat()
+            if (w <= 0f || h <= 0f) return
+            // Re-crop only when the view size changed; the bitmap is a network image, not a frame.
+            val target = scaled?.takeIf { it.width == w.toInt() && it.height == h.toInt() }
+                ?: centreCrop(bmp, w.toInt(), h.toInt()).also { scaled = it }
+            clip.reset()
+            rect.set(0f, 0f, w, h)
+            clip.addRoundRect(rect, radius, radius, Path.Direction.CW)
+            canvas.save()
+            canvas.clipPath(clip)
+            canvas.drawBitmap(target, 0f, 0f, paint)
+            canvas.restore()
+        }
+
+        private fun centreCrop(bmp: android.graphics.Bitmap, w: Int, h: Int): android.graphics.Bitmap {
+            if (w <= 0 || h <= 0) return bmp
+            val scale = maxOf(w.toFloat() / bmp.width, h.toFloat() / bmp.height)
+            val sw = (bmp.width * scale).toInt().coerceAtLeast(1)
+            val sh = (bmp.height * scale).toInt().coerceAtLeast(1)
+            val full = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+            val x = ((sw - w) / 2).coerceAtLeast(0)
+            val y = ((sh - h) / 2).coerceAtLeast(0)
+            val out = android.graphics.Bitmap.createBitmap(
+                full, x, y, minOf(w, sw), minOf(h, sh),
+            )
+            if (out !== full) full.recycle()
+            return out
+        }
+    }
+
+    /**
      * One progress line: a hairline track, the played part drawn as a thick soft wave, and a round
      * knob at the seam. The pill hides the knob and thins the wave.
      */
@@ -630,6 +713,8 @@ class IslandOverlay(
         var phase = 0f
         var active = false
         var knob = true
+        /** Whether to draw the unplayed remainder. The pill does not: it is state, not a scrubber. */
+        var hairline = true
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             strokeCap = Paint.Cap.ROUND
             style = Paint.Style.STROKE
@@ -643,17 +728,22 @@ class IslandOverlay(
             val mid = height / 2f
             val seam = (width * progress).coerceIn(0f, width.toFloat())
 
-            paint.strokeWidth = dp(1.2f)
-            paint.color = Color.argb(70, 255, 255, 255)
-            canvas.drawLine(seam, mid, width.toFloat(), mid, paint)
+            if (hairline) {
+                paint.strokeWidth = dp(1.2f)
+                paint.color = Color.argb(70, 255, 255, 255)
+                canvas.drawLine(seam, mid, width.toFloat(), mid, paint)
+            }
 
-            if (seam > 1f) {
+            // In the pill the wave is a level meter, not a progress bar: it spans the full width
+            // so the capsule never looks half-empty. In the card it stops at the play head.
+            val span = if (hairline) seam else width.toFloat()
+            if (span > 1f) {
                 path.reset()
                 // A travelling sine gives the soft hand-drawn wobble without any audio data.
                 val step = dp(3f).coerceAtLeast(2f)
                 var x = 0f
                 path.moveTo(0f, mid)
-                while (x <= seam) {
+                while (x <= span) {
                     val amp = if (knob) dp(if (active) 3.2f else 2.2f) else dp(if (active) 2.6f else 1.8f)
                     path.lineTo(x, mid + sin(x * 0.09f + phase * 2.4f) * amp)
                     x += step
