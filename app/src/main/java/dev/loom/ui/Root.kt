@@ -136,7 +136,7 @@ import dev.loom.core.Collection
 import dev.loom.core.Source
 import dev.loom.core.Track
 import dev.loom.theme.Mode
-import dev.loom.theme.Palette
+import dev.loom.theme.Radius
 import dev.loom.theme.ThemeState
 
 @Composable
@@ -302,7 +302,7 @@ fun Root(vm: LoomViewModel) {
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             state.error?.let { msg ->
-                Box(Modifier.padding(horizontal = 16.dp).glass(haze, corner = 18)) {
+                Box(Modifier.padding(horizontal = 16.dp).glass(haze, corner = Radius.Card)) {
                     Text(
                         msg,
                         style = MaterialTheme.typography.bodyMedium,
@@ -782,7 +782,7 @@ private fun TrackCarousel(
                     Modifier
                         .padding(end = 12.dp)
                         .size(132.dp)
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(18.dp))
                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
                 )
             }
@@ -798,14 +798,14 @@ private fun TrackCarousel(
             Column(
                 Modifier
                     .width(132.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onPlay(t, tracks) },
             ) {
                 AsyncImage(
                     model = t.art,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(132.dp).clip(RoundedCornerShape(16.dp)),
+                    modifier = Modifier.size(132.dp).clip(RoundedCornerShape(18.dp)),
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
@@ -1456,7 +1456,7 @@ private fun LocalPlaylistCard(
         Modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp, vertical = 3.dp)
-            .clip(RoundedCornerShape(20.dp))
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onOpen)
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1538,9 +1538,9 @@ fun TrackSkeleton(rows: Int = 7) {
                 Box(Modifier.size(52.dp).background(block, RoundedCornerShape(12.dp)))
                 Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Box(Modifier.fillMaxWidth(0.62f).height(13.dp).background(block, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(0.62f).height(13.dp).background(block, RoundedCornerShape(6.dp)))
                     Spacer(Modifier.height(8.dp))
-                    Box(Modifier.fillMaxWidth(0.38f).height(11.dp).background(block, RoundedCornerShape(4.dp)))
+                    Box(Modifier.fillMaxWidth(0.38f).height(11.dp).background(block, RoundedCornerShape(6.dp)))
                 }
             }
         }
@@ -1577,7 +1577,7 @@ internal fun DownloadedRow(f: dev.loom.core.Downloaded, onPlay: () -> Unit, onRe
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onPlay)
             .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1623,7 +1623,7 @@ fun NumberedTrackRow(
     Row(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onPlay)
             .padding(start = 6.dp, end = 2.dp, top = 8.dp, bottom = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1932,7 +1932,7 @@ private fun SearchScreen(
             // Not a real field: it only opens the page, so the landing page never fights the IME.
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp)
-                    .clip(RoundedCornerShape(22.dp))
+                    .clip(RoundedCornerShape(24.dp))
                     .background(Color.White.copy(alpha = 0.08f))
                     .clickable(onClick = onOpen)
                     .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1968,7 +1968,7 @@ private fun SearchScreen(
         items(Genres.take(6), key = { "g" + it }) { g ->
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 3.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onGenre(g) }
                     .padding(horizontal = 14.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2021,7 +2021,7 @@ private fun SearchPage(
                 placeholder = { Text("Lagu, artis, album") },
                 leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
                 singleLine = true,
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(24.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { onSearch() }),
                 colors = TextFieldDefaults.colors(
@@ -2265,7 +2265,7 @@ private fun ArtistGrid(tracks: List<Track>, selected: List<String>, onToggle: (S
             Column(
                 Modifier
                     .width(88.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(18.dp))
                     .clickable { onToggle(name) }
                     .padding(4.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -2357,25 +2357,6 @@ private fun SettingsScreen(vm: LoomViewModel, theme: ThemeState, state: UiState)
                     }
                 }
                 1 -> {
-                    item { Caption("Accent") }
-                    item {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Palette.entries.forEach { p ->
-                                val sel = theme.palette == p && theme.customSeed == null
-                                Box(
-                                    Modifier
-                                        .size(if (sel) 42.dp else 34.dp)
-                                        .clip(RoundedCornerShape(50))
-                                        .background(p.color())
-                                        .clickable { vm.setPalette(p) },
-                                )
-                            }
-                        }
-                    }
-                    item { Spacer(Modifier.height(22.dp)) }
                     item { Caption("Mode") }
                     item {
                         Row(
