@@ -41,7 +41,27 @@ class WaveformGeometryTest {
     }
 
     @Test
+    fun invalidGeometryNeverProducesNanOrInvertedBounds() {
+        assertTrue(WaveformGeometry.bars(peaks, 0.5f, 0f, 50f, 40f).isEmpty())
+        assertTrue(WaveformGeometry.bars(peaks, 0.5f, Float.NaN, 50f, 40f).isEmpty())
+        val spans = WaveformGeometry.bars(
+            floatArrayOf(Float.NaN, Float.POSITIVE_INFINITY, -1f, 2f),
+            seamFraction = Float.NaN,
+            width = 400f,
+            mid = 50f,
+            maxHalf = Float.POSITIVE_INFINITY,
+        )
+        spans.forEach { span ->
+            assertTrue(span.top.isFinite())
+            assertTrue(span.bottom.isFinite())
+            assertTrue(span.top < span.bottom)
+        }
+    }
+
+    @Test
     fun handleStaysInsideTheTrackAtBothEnds() {
+        assertEquals(5f, WaveformGeometry.handleX(Float.NaN, 400f, 5f), 0.001f)
+        assertEquals(0f, WaveformGeometry.handleX(0.5f, 0f, 5f), 0.001f)
         assertEquals(5f, WaveformGeometry.handleX(0f, width = 400f, radius = 5f), 0.001f)
         assertEquals(395f, WaveformGeometry.handleX(1f, width = 400f, radius = 5f), 0.001f)
         assertEquals(200f, WaveformGeometry.handleX(0.5f, width = 400f, radius = 5f), 0.001f)

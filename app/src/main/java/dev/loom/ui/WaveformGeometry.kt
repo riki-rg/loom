@@ -25,13 +25,15 @@ object WaveformGeometry {
         maxHalf: Float,
     ): List<Span> {
         val n = peaks.size
-        if (n == 0) return emptyList()
+        if (n == 0 || !width.isFinite() || width <= 0f || !mid.isFinite()) return emptyList()
+        val safeMaxHalf = maxHalf.takeIf { it.isFinite() }?.coerceAtLeast(MIN_HALF) ?: MIN_HALF
+        val safeSeam = seamFraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
         val slot = width / n
-        val seam = width * seamFraction.coerceIn(0f, 1f)
+        val seam = width * safeSeam
         return List(n) { i ->
             val centre = i * slot + slot / 2f
             val half = if (centre <= seam) {
-                (maxHalf * peaks[i]).coerceAtLeast(MIN_HALF)
+                (safeMaxHalf * peaks[i].takeIf { it.isFinite() }?.coerceIn(0f, 1f).orZero()).coerceAtLeast(MIN_HALF)
             } else {
                 FLAT_HALF
             }
@@ -39,7 +41,13 @@ object WaveformGeometry {
         }
     }
 
+    private fun Float?.orZero(): Float = this ?: 0f
+
     /** Handle centre, kept far enough inside the track that the circle is never clipped. */
-    fun handleX(fraction: Float, width: Float, radius: Float): Float =
-        (width * fraction.coerceIn(0f, 1f)).coerceIn(radius, width - radius)
+    fun handleX(fraction: Float, width: Float, radius: Float): Float {
+        if (!width.isFinite() || width <= 0f || !radius.isFinite()) return 0f
+        val safeRadius = radius.coerceIn(0f, width / 2f)
+        val safeFraction = fraction.takeIf { it.isFinite() }?.coerceIn(0f, 1f) ?: 0f
+        return (width * safeFraction).coerceIn(safeRadius, width - safeRadius)
+    }
 }
