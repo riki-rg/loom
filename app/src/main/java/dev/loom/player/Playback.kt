@@ -55,6 +55,14 @@ object Playback {
         controller?.shuffleModeEnabled = on
     }
 
+    fun setSleepTimer(minutes: Int) {
+        val c = controller ?: return
+        val command = androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER, android.os.Bundle.EMPTY)
+        val args = android.os.Bundle().apply { putInt(PlaybackService.EXTRA_MINUTES, minutes) }
+        c.sendCustomCommand(command, args)
+    }
+
+
     /** The player's listener, kept so a recreated activity can detach it instead of stacking. */
     private var listener: Player.Listener? = null
     private var bound: LoomViewModel? = null
@@ -135,6 +143,7 @@ object Playback {
             vm.onRepeat = { Playback.setRepeat(it) }
             vm.streamSource = { id -> PlaybackService.streamSource(id) }
             vm.onShuffle = { Playback.setShuffle(it) }
+            vm.onSleepTimer = Playback::setSleepTimer
             // Apply whatever the user had set before this controller was ready.
             vm.reapplyModes()
         }, ContextCompat.getMainExecutor(app))

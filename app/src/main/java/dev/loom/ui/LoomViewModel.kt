@@ -280,6 +280,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     /** Wired by Playback; ExoPlayer owns repeat and shuffle so it can loop without ending. */
     var onRepeat: ((RepeatMode) -> Unit)? = null
     var onShuffle: ((Boolean) -> Unit)? = null
+    var onSleepTimer: ((Int) -> Unit)? = null
 
     init {
         _state.value = _state.value.copy(
@@ -322,6 +323,8 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
             else -> Unit
         }
     }
+
+    fun setSleepTimer(minutes: Int) { onSleepTimer?.invoke(minutes) }
 
     fun setLib(l: Lib) { _state.value = _state.value.copy(lib = l) }
 

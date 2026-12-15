@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -57,6 +58,24 @@ class StoreTest {
         assertTrue(Store(app).onboardingRequired)
         Store(app).onboardingRequired = false
         assertFalse(Store(app).onboardingRequired)
+    }
+
+    @Test
+    fun playlistChangesWriteReadableSharedBackupAndRestoreWhenPreferencesAreMissing() {
+        app.getSharedPreferences("loom", 0).edit().clear().commit()
+        val store = Store(app)
+        val track = Track("backup-id", "Track", "Artist", "", Source.YT_MUSIC, 123_000)
+        assertTrue(store.createPlaylist("Saved set"))
+        assertTrue(store.addToPlaylist("Saved set", track))
+        val backup = Downloads.readPlaylistBackup(app)
+        assertNotNull(backup)
+        assertTrue(backup!!.contains("Saved set"))
+        assertTrue(backup.contains("backup-id"))
+
+        app.getSharedPreferences("loom", 0).edit().clear().commit()
+        val restored = Store(app)
+        assertTrue("restore should populate playlist preferences", app.getSharedPreferences("loom", 0).getString("playlists", null)?.contains("Saved set") == true)
+        assertEquals(listOf(NamedPlaylist("Saved set", listOf(track))), restored.playlists)
     }
 
     @Test
