@@ -364,6 +364,7 @@ fun Root(vm: LoomViewModel) {
                 onAddToPlaylist = { name -> state.current?.let { vm.addToPlaylist(name, it) } },
                 // The player's own three-dot opens the same sheet every other row uses.
                 onMore = { state.current?.let { c -> vm.openMenu(c) } },
+                onSleepTimer = vm::setSleepTimer,
                 onCreatePlaylist = { name ->
                     vm.createPlaylist(name)
                     state.current?.let { vm.addToPlaylist(name, it) }

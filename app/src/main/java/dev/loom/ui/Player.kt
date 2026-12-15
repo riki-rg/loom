@@ -108,9 +108,11 @@ fun NowPlayingSheet(
     onAddToPlaylist: (String) -> Unit,
     onCreatePlaylist: (String) -> Unit,
     onMore: () -> Unit,
+    onSleepTimer: (Int) -> Unit,
 ) {
     val t = state.current ?: return
     var picker by remember { mutableStateOf(false) }
+    var timer by remember { mutableStateOf(false) }
     var newName by remember { mutableStateOf("") }
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -238,6 +240,7 @@ fun NowPlayingSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
+                TextButton(onClick = { timer = true }) { Text("Timer") }
                 IconButton(onClick = onLike) {
                     Icon(
                         if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
@@ -277,6 +280,24 @@ fun NowPlayingSheet(
         }
     }
 
+
+    if (timer) {
+        AlertDialog(
+            onDismissRequest = { timer = false },
+            title = { Text("Timer tidur") },
+            text = {
+                Column {
+                    listOf(15, 30, 45, 60, 90).forEach { minutes ->
+                        TextButton(onClick = { onSleepTimer(minutes); timer = false }) {
+                            Text("$minutes menit")
+                        }
+                    }
+                    TextButton(onClick = { onSleepTimer(0); timer = false }) { Text("Batalkan timer") }
+                }
+            },
+            confirmButton = { TextButton(onClick = { timer = false }) { Text("Tutup") } },
+        )
+    }
 
     if (picker) {
         AlertDialog(

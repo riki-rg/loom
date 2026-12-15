@@ -110,6 +110,7 @@ class Store(private val ctx: Context) {
         set(v) { p.edit().putBoolean("onboarding_required", v).apply() }
 
     init {
+        restorePlaylistsIfMissing()
         if (!onboardingComplete && !isFreshInstall) onboardingComplete = true
     }
 
@@ -214,6 +215,39 @@ class Store(private val ctx: Context) {
     }
 
     /** Custom playlists the user names themselves. */
+    private fun playlistPreferencesJson(items: List<NamedPlaylist>): String = JSONArray(
+        items.map { pl ->
+            JSONObject().put("name", pl.name).put("icon", pl.icon)
+                .put("tracks", JSONArray(pl.tracks.map { it.toJson() }))
+        },
+    ).toString()
+
+    private fun playlistBackupJson(items: List<NamedPlaylist>): String = JSONObject()
+        .put("version", 1)
+        .put("playlists", JSONArray(items.map { pl ->
+            JSONObject().put("name", pl.name).put("icon", pl.icon)
+                .put("tracks", JSONArray(pl.tracks.map { it.toJson() }))
+        }))
+        .toString(2)
+
+    private fun restorePlaylistsIfMissing() {
+        if (p.contains("playlists") && playlists.isNotEmpty()) return
+        val raw = Downloads.readPlaylistBackup(ctx)?.takeIf { it.length <= 2_000_000 } ?: return
+        val restored = runCatching {
+            val root = JSONObject(raw)
+            require(root.optInt("version") == 1)
+            val a = root.getJSONArray("playlists")
+            (0 until minOf(a.length(), 100)).mapNotNull { i ->
+                val o = a.getJSONObject(i)
+                val name = o.optString("name").trim().take(120)
+                if (name.isBlank()) return@mapNotNull null
+                val tracks = o.optJSONArray("tracks") ?: JSONArray()
+                NamedPlaylist(name, (0 until minOf(tracks.length(), 500)).map { trackOf(tracks.getJSONObject(it)) }, o.optString("icon"))
+            }
+        }.getOrElse { android.util.Log.e("LoomStore", "Playlist backup restore failed", it); return }
+        p.edit().putString("playlists", playlistPreferencesJson(restored)).commit()
+    }
+
     var playlists: List<NamedPlaylist>
         get() = runCatching {
             val a = JSONArray(p.getString("playlists", "[]"))
@@ -227,17 +261,20 @@ class Store(private val ctx: Context) {
                 )
             }
         }.getOrDefault(emptyList())
-        private set(v) = p.edit().putString(
-            "playlists",
-            JSONArray(
-                v.map { pl ->
-                    JSONObject()
-                        .put("name", pl.name)
-                        .put("icon", pl.icon)
-                        .put("tracks", JSONArray(pl.tracks.map { it.toJson() }))
-                },
-            ).toString(),
-        ).apply()
+        private set(v) {
+            p.edit().putString(
+                "playlists",
+                JSONArray(
+                    v.map { pl ->
+                        JSONObject()
+                            .put("name", pl.name)
+                            .put("icon", pl.icon)
+                            .put("tracks", JSONArray(pl.tracks.map { it.toJson() }))
+                    },
+                ).toString(),
+            ).apply()
+            Downloads.savePlaylistBackup(ctx, playlistBackupJson(v))
+        }
 
     fun createPlaylist(name: String): Boolean {
         if (name.isBlank() || playlists.any { it.name.equals(name, ignoreCase = true) }) return false

@@ -370,6 +370,7 @@ class ScreenShotsTest {
                     onAddToPlaylist = {},
                     onCreatePlaylist = {},
                     onMore = {},
+                    onSleepTimer = {},
                 )
             }
         }

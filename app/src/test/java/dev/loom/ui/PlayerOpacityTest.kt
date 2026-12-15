@@ -79,6 +79,7 @@ class PlayerOpacityTest {
                         onAddToPlaylist = {},
                         onCreatePlaylist = {},
                         onMore = {},
+                        onSleepTimer = {},
                     )
                 }
             }

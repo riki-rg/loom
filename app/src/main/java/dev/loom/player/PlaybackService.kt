@@ -65,6 +65,33 @@ class PlaybackService : MediaSessionService() {
         if (idx >= 0) store.saveQueue(saved, idx)
     }
     private var lyricsTrackId: String? = null
+    private var sleepTimerJob: kotlinx.coroutines.Job? = null
+    private val sleepTimerEnd = java.util.concurrent.atomic.AtomicLong(0L)
+
+    private fun setSleepTimer(minutes: Int) {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        sleepTimerEnd.set(0L)
+        if (minutes == 0) {
+            sleepTimerEnd.set(0L)
+            return
+        }
+        val delayMs = SleepTimer.delayMs(minutes) ?: return
+        val end = android.os.SystemClock.elapsedRealtime() + delayMs
+        sleepTimerEnd.set(end)
+        sleepTimerJob = islandScope.launch {
+            kotlinx.coroutines.delay(delayMs)
+            if (sleepTimerEnd.compareAndSet(end, 0L)) {
+                // Stop this item in place: expiry must not trigger the queue's next-track behavior.
+                session?.player?.pause()
+                syncIsland()
+            }
+            sleepTimerJob = null
+        }
+    }
+
+    fun sleepTimerRemainingMs(): Long =
+        (sleepTimerEnd.get() - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
 
     /**
      * Mirrors the player into the floating island. One listener, so the island can never drift
@@ -219,6 +246,7 @@ class PlaybackService : MediaSessionService() {
                             listOf(
                                 SessionCommand(ACTION_REPEAT_CYCLE, Bundle.EMPTY),
                                 SessionCommand(ACTION_SHUFFLE, Bundle.EMPTY),
+                                SessionCommand(ACTION_SLEEP_TIMER, Bundle.EMPTY),
                             ),
                         )
                         .build()
@@ -238,6 +266,10 @@ class PlaybackService : MediaSessionService() {
                     when (customCommand.customAction) {
                         ACTION_REPEAT_CYCLE -> p.repeatMode = nextRepeatMode(p.repeatMode)
                         ACTION_SHUFFLE -> p.shuffleModeEnabled = !p.shuffleModeEnabled
+                        ACTION_SLEEP_TIMER -> {
+                            val minutes = args.getInt(EXTRA_MINUTES, 0)
+                            setSleepTimer(minutes)
+                        }
                         else -> return Futures.immediateFuture(
                             SessionResult(SessionResult.RESULT_ERROR_NOT_SUPPORTED),
                         )
@@ -372,6 +404,8 @@ class PlaybackService : MediaSessionService() {
         const val ACTION_SEEK = "dev.loom.SEEK"
         const val ACTION_REFRESH = "dev.loom.REFRESH"
         const val EXTRA_MS = "dev.loom.MS"
+        const val EXTRA_MINUTES = "dev.loom.SLEEP_MINUTES"
+        const val ACTION_SLEEP_TIMER = "dev.loom.SLEEP_TIMER"
 
         /**
          * One button has to serve three states, so each tap advances the cycle and wraps around.

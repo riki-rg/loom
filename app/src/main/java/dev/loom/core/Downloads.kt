@@ -51,6 +51,67 @@ object Downloads {
     private fun relative(playlist: String?): String =
         if (playlist.isNullOrBlank()) "$BASE/" else "$BASE/${safe(playlist)}/"
 
+    private const val BACKUP_NAME = "loom-playlists.txt"
+    private const val BACKUP_MIME = "text/plain"
+
+    /** Stable shared-storage backup; survives process death and usually app uninstall. */
+    fun savePlaylistBackup(ctx: Context, text: String): Boolean {
+        val privateCopy = runCatching { java.io.File(ctx.getExternalFilesDir(null), BACKUP_NAME).writeText(text, Charsets.UTF_8); true }.getOrDefault(false)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return privateCopy
+        val resolver = ctx.contentResolver
+        val files = MediaStore.Files.getContentUri("external")
+        val existing = runCatching {
+            resolver.query(
+                files,
+                arrayOf(MediaStore.Files.FileColumns._ID),
+                "${MediaStore.Files.FileColumns.DISPLAY_NAME} = ? AND ${MediaStore.Files.FileColumns.RELATIVE_PATH} = ?",
+                arrayOf(BACKUP_NAME, "$BASE/"), null,
+            )?.use { c -> if (c.moveToFirst()) android.content.ContentUris.withAppendedId(files, c.getLong(0)) else null }
+        }.getOrNull()
+        val uri = existing ?: runCatching {
+            resolver.insert(
+                files,
+                ContentValues().apply {
+                    put(MediaStore.Files.FileColumns.DISPLAY_NAME, BACKUP_NAME)
+                    put(MediaStore.Files.FileColumns.MIME_TYPE, BACKUP_MIME)
+                    put(MediaStore.Files.FileColumns.RELATIVE_PATH, "$BASE/")
+                },
+            )
+        }.getOrNull() ?: return privateCopy
+
+        return runCatching {
+            resolver.openOutputStream(uri, if (existing == null) "w" else "wt")?.bufferedWriter(Charsets.UTF_8)?.use { it.write(text) }
+                ?: return false
+            true
+        }.getOrDefault(false)
+    }
+
+    fun readPlaylistBackup(ctx: Context): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return null
+        val privateCopy = runCatching {
+            val file = java.io.File(ctx.getExternalFilesDir(null), BACKUP_NAME)
+            file.takeIf { it.isFile && it.length() <= 2_000_000L }?.readText(Charsets.UTF_8)
+        }.getOrNull()
+        if (privateCopy != null) return privateCopy
+        val resolver = ctx.contentResolver
+        val files = MediaStore.Files.getContentUri("external")
+        val uri = runCatching {
+            resolver.query(
+                files, arrayOf(MediaStore.Files.FileColumns._ID),
+                "${MediaStore.Files.FileColumns.DISPLAY_NAME} = ? AND ${MediaStore.Files.FileColumns.RELATIVE_PATH} = ?",
+                arrayOf(BACKUP_NAME, "$BASE/"), null,
+            )?.use { c -> if (c.moveToFirst()) android.content.ContentUris.withAppendedId(files, c.getLong(0)) else null }
+        }.getOrNull() ?: return runCatching {
+                val file = java.io.File(ctx.getExternalFilesDir(null), BACKUP_NAME)
+                file.takeIf { it.isFile && it.length() <= 2_000_000L }?.readText(Charsets.UTF_8)
+            }.getOrNull()
+        return runCatching { resolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } }.getOrNull()
+    }
+
+    fun savePrivatePlaylistFallback(ctx: Context, text: String) {
+        runCatching { java.io.File(ctx.getExternalFilesDir(null), BACKUP_NAME).writeText(text, Charsets.UTF_8) }
+    }
+
     /** Filesystem-safe: these characters are illegal in a MediaStore display name. */
     fun safe(raw: String): String =
         raw.replace(Regex("""[/\\:*?"<>|\n\r\t]"""), "_").trim().trim('.').take(120)
