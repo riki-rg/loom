@@ -58,10 +58,13 @@ class StoreTest {
         val track = Track("history-id", "Track", "Artist", "", Source.YT_MUSIC)
         store.addHistory(track)
         store.toggleLike(track)
+        assertTrue(store.createPlaylist("Saved"))
+        assertTrue(store.addToPlaylist("Saved", track))
         assertEquals(listOf(track), store.history)
         store.clearHistory()
         assertEquals(emptyList<Track>(), store.history)
         assertEquals(listOf(track), store.liked)
+        assertEquals(listOf(NamedPlaylist("Saved", listOf(track))), store.playlists)
     }
 
     @Test
