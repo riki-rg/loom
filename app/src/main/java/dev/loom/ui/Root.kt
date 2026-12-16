@@ -150,9 +150,10 @@ fun Root(vm: LoomViewModel) {
     // Media3 has no position callback, so the position is polled. This used to run only while the
     // sheet was open, which froze the pill's progress line until the user expanded it.
     var position by remember { mutableStateOf(0L to 0L) }
-    LaunchedEffect(state.current?.id, state.playing, state.openPlayer, state.lyricsFull) {
-        while (state.current != null && (state.playing || state.openPlayer || state.lyricsFull)) {
+    LaunchedEffect(state.current?.id, state.playing, state.openPlayer, state.lyricsFull, state.sleepTimerEndElapsedMs) {
+        while (state.current != null && (state.playing || state.openPlayer || state.lyricsFull || state.sleepTimerEndElapsedMs > android.os.SystemClock.elapsedRealtime())) {
             position = Playback.position()
+            vm.syncSleepTimer(Playback.sleepTimerEndElapsedMs())
             kotlinx.coroutines.delay(500)
         }
         // Paused with everything closed: one last read so the line lands where playback stopped.
@@ -274,6 +275,7 @@ fun Root(vm: LoomViewModel) {
                                     vm::playFile,
                                     vm::removeDownloadFile,
                                     vm::cancelDownload,
+                                    vm::clearHistory,
                                 )
                             }
                             Tab.SEARCH -> SearchScreen(
@@ -301,16 +303,18 @@ fun Root(vm: LoomViewModel) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            state.error?.let { msg ->
-                Box(Modifier.padding(horizontal = 16.dp).glass(haze, corner = Radius.Card)) {
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+            (state.playbackError ?: state.error)?.let { msg ->
+                Row(
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(haze, corner = Radius.Card)
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                    if (state.playbackError != null) {
+                        TextButton(onClick = { state.current?.let { vm.play(it, state.queue) } }) { Text("Coba lagi") }
+                        TextButton(onClick = vm::dismissPlaybackFailure) { Text("Tutup") }
+                    }
                 }
             }
             NowPlayingPill(
@@ -872,9 +876,11 @@ private fun QueueScreen(
     onPlayFile: (dev.loom.core.Downloaded) -> Unit,
     onRemoveFile: (dev.loom.core.Downloaded) -> Unit,
     onCancelDownload: () -> Unit,
+    onClearHistory: () -> Unit,
 ) {
     var naming by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Which playlist is choosing an icon; null closes the dialog. Only the name is saveable, and
     // that is enough: a pick survives the process being killed while the picker is in front.
@@ -1030,6 +1036,11 @@ private fun QueueScreen(
             Lib.HISTORY -> if (state.history.isEmpty()) {
                 item { EmptyState("Nothing played yet", "Anything you play lands here.") }
             } else {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { confirmClearHistory = true }) { Text("Clear history") }
+                    }
+                }
                 items(state.history, key = { "h" + it.source.name + it.id }) { t ->
                     TrackRow(t, state.current?.id == t.id, liked = state.liked.any { it.id == t.id && it.source == t.source }, onLike = { onLike(t) }) { onPlay(t, state.history) }
                 }
@@ -1183,6 +1194,18 @@ private fun QueueScreen(
             dismissButton = {
                 TextButton(onClick = { importing = false; importName = ""; onImportClose() }) { Text("Close") }
             },
+        )
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear listening history?") },
+            text = { Text("This removes recent plays from this device. It does not affect likes or playlists.") },
+            confirmButton = {
+                TextButton(onClick = { onClearHistory(); confirmClearHistory = false }) { Text("Clear history") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") } },
         )
     }
 
@@ -1759,12 +1782,15 @@ fun TrackActionsBody(
                 Column(Modifier.weight(1f)) {
                     Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        track.artist.ifBlank { track.source.label },
+                        listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.source.label).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Music.playbackLimitNotice(track.source)?.let { notice ->
+                        Text(notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    }
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }

@@ -128,6 +128,14 @@ object Music {
         Source.DEEZER -> parseTracks(Core.searchDeezer(query), source)
     }
 
+    /** Honest source limits shown before playback; matching may resolve a full YouTube version. */
+    fun playbackLimitNotice(source: Source): String? = when (source) {
+        Source.SPOTIFY, Source.DEEZER ->
+            "May play a full-length YouTube match; otherwise limited to the provider's 30-second preview."
+        Source.SOUNDCLOUD -> "Playback depends on SoundCloud availability; access can vary by network."
+        Source.YT_MUSIC -> "YouTube Music playback depends on current provider availability."
+    }
+
     /** Providers that can be imported from a pasted link or id. */
     val importable: List<Source> = listOf(
         Source.SPOTIFY,

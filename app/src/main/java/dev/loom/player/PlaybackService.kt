@@ -66,7 +66,6 @@ class PlaybackService : MediaSessionService() {
     }
     private var lyricsTrackId: String? = null
     private var sleepTimerJob: kotlinx.coroutines.Job? = null
-    private val sleepTimerEnd = java.util.concurrent.atomic.AtomicLong(0L)
 
     private fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
@@ -81,17 +80,19 @@ class PlaybackService : MediaSessionService() {
         sleepTimerEnd.set(end)
         sleepTimerJob = islandScope.launch {
             kotlinx.coroutines.delay(delayMs)
-            if (sleepTimerEnd.compareAndSet(end, 0L)) {
+            SleepTimer.expireIfCurrent(sleepTimerEnd, end) {
                 // Stop this item in place: expiry must not trigger the queue's next-track behavior.
                 session?.player?.pause()
                 syncIsland()
             }
-            sleepTimerJob = null
+            if (sleepTimerEnd.get() == 0L) sleepTimerJob = null
         }
     }
 
     fun sleepTimerRemainingMs(): Long =
         (sleepTimerEnd.get() - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+    fun sleepTimerEndElapsedMs(): Long = sleepTimerEnd.get()
 
     /**
      * Mirrors the player into the floating island. One listener, so the island can never drift
@@ -123,6 +124,8 @@ class PlaybackService : MediaSessionService() {
             p.pause()
             val back = stableIndex
             if (back >= 0 && back != p.currentMediaItemIndex) p.seekTo(back, 0L)
+            android.util.Log.e("LoomPlayback", "Playback failed: ${error.errorCodeName}", error)
+            Playback.reportPlaybackFailure(error.errorCodeName)
             syncIsland()
         }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -380,6 +383,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(islandReceiver) }
         islandScope.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerEnd.set(0L)
         lyricsJob?.cancel()
         island?.hide()
         island = null
@@ -406,6 +411,8 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_MS = "dev.loom.MS"
         const val EXTRA_MINUTES = "dev.loom.SLEEP_MINUTES"
         const val ACTION_SLEEP_TIMER = "dev.loom.SLEEP_TIMER"
+        private val sleepTimerEnd = java.util.concurrent.atomic.AtomicLong(0L)
+        fun sleepTimerEndElapsedMs(): Long = sleepTimerEnd.get()
 
         /**
          * One button has to serve three states, so each tap advances the cycle and wraps around.
@@ -523,9 +530,9 @@ class PlaybackService : MediaSessionService() {
                 if (stream.bitrate > 0) resolvedBitrates[track.id] = stream.bitrate
                 // The waveform decodes this exact URL, so it describes the audio being heard.
                 resolvedUrls[track.id] = stream.url
-                resolvedHeaders[track.id] = if (stream.userAgent.isBlank()) emptyMap()
-                else mapOf("User-Agent" to stream.userAgent)
-                spec.withUri(android.net.Uri.parse(stream.url))
+                val headers = if (stream.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to stream.userAgent)
+                resolvedHeaders[track.id] = headers
+                spec.withUri(android.net.Uri.parse(stream.url)).withRequestHeaders(headers)
             }
             return ExoPlayer.Builder(ctx)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(lazy))

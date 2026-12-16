@@ -55,6 +55,8 @@ object Playback {
         controller?.shuffleModeEnabled = on
     }
 
+    fun sleepTimerEndElapsedMs(): Long = PlaybackService.sleepTimerEndElapsedMs()
+
     fun setSleepTimer(minutes: Int) {
         val c = controller ?: return
         val command = androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER, android.os.Bundle.EMPTY)
@@ -66,6 +68,10 @@ object Playback {
     /** The player's listener, kept so a recreated activity can detach it instead of stacking. */
     private var listener: Player.Listener? = null
     private var bound: LoomViewModel? = null
+
+    fun reportPlaybackFailure(errorCode: String) {
+        bound?.onPlaybackFailure(errorCode)
+    }
 
     fun attach(ctx: Context, vm: LoomViewModel) {
         // MainActivity calls this from onCreate, and a configuration change runs onCreate again.

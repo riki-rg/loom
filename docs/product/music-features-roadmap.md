@@ -12,12 +12,14 @@ The `last30days` run (2026-11-14 through 2026-12-14) found only 2 usable source 
 - [x] Keep playback controls reachable from the home/library and now-playing surfaces; cover loading, buffering, failure, ended, and empty-queue states. Existing surfaces and guards are present in the current app.
 - [x] Persist and restore queue/current track safely across process death and recover gracefully after a provider playback error. Queue/index persistence and error handling are present.
 - [x] Validate seek, previous/next, repeat, shuffle, background playback, audio focus, headset/media buttons, and notification controls. Existing Media3 playback integration covers these flows; maintain regression tests.
-- [ ] Preserve source attribution and show preview/full-track limits before users expect unavailable playback.
+- [x] Preserve source attribution and show preview/full-track limits before users expect unavailable playback. Source and provider-limit disclosure is shown in the track action sheet, with the resolved preview flag shown in Now Playing.
 
 ### P0.1 - Sleep timer
-- [ ] Add a timer control to the player with clear preset durations, remaining-time display, cancel/reset, and accessible labels.
-- [ ] Stop playback at expiry without advancing the queue; ensure timer cancellation/replacement is race-safe and lifecycle behavior is explicit.
-- [ ] Test expiry, cancel, replacing the timer, playback stopped before expiry, and app/service lifecycle. Do not claim persistence across service destruction unless implemented and tested.
+- [x] Add a timer control to the player with clear preset durations, remaining-time display, cancel/reset, and accessible labels. Presets and countdown are exposed in the player.
+- [x] Stop playback at expiry without advancing the queue; ensure timer cancellation/replacement is race-safe and lifecycle behavior is explicit. An elapsed-realtime deadline and compare-and-set ensure stale timers cannot stop playback; service destruction cancels the timer and clears its deadline.
+- [x] Unit-test timer expiry, cancellation and replacement. Tests verify only the current deadline pauses playback; a cancelled or replaced deadline has no effect.
+- [ ] Add service/player tests for playback already stopped before expiry and service destruction. The service cancels and clears its timer on destruction; timer state intentionally does not persist.
+
 
 ### P1 - Find and manage music
 - [ ] Search songs, artists, albums and playlists across available providers with clear provider/source labels.
