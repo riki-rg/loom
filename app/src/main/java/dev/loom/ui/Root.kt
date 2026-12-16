@@ -275,6 +275,7 @@ fun Root(vm: LoomViewModel) {
                                     vm::playFile,
                                     vm::removeDownloadFile,
                                     vm::cancelDownload,
+                                    vm::clearHistory,
                                 )
                             }
                             Tab.SEARCH -> SearchScreen(
@@ -875,9 +876,11 @@ private fun QueueScreen(
     onPlayFile: (dev.loom.core.Downloaded) -> Unit,
     onRemoveFile: (dev.loom.core.Downloaded) -> Unit,
     onCancelDownload: () -> Unit,
+    onClearHistory: () -> Unit,
 ) {
     var naming by remember { mutableStateOf(false) }
     var importing by remember { mutableStateOf(false) }
+    var confirmClearHistory by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     // Which playlist is choosing an icon; null closes the dialog. Only the name is saveable, and
     // that is enough: a pick survives the process being killed while the picker is in front.
@@ -1033,6 +1036,11 @@ private fun QueueScreen(
             Lib.HISTORY -> if (state.history.isEmpty()) {
                 item { EmptyState("Nothing played yet", "Anything you play lands here.") }
             } else {
+                item {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { confirmClearHistory = true }) { Text("Clear history") }
+                    }
+                }
                 items(state.history, key = { "h" + it.source.name + it.id }) { t ->
                     TrackRow(t, state.current?.id == t.id, liked = state.liked.any { it.id == t.id && it.source == t.source }, onLike = { onLike(t) }) { onPlay(t, state.history) }
                 }
@@ -1186,6 +1194,18 @@ private fun QueueScreen(
             dismissButton = {
                 TextButton(onClick = { importing = false; importName = ""; onImportClose() }) { Text("Close") }
             },
+        )
+    }
+
+    if (confirmClearHistory) {
+        AlertDialog(
+            onDismissRequest = { confirmClearHistory = false },
+            title = { Text("Clear listening history?") },
+            text = { Text("This removes recent plays from this device. It does not affect likes or playlists.") },
+            confirmButton = {
+                TextButton(onClick = { onClearHistory(); confirmClearHistory = false }) { Text("Clear history") }
+            },
+            dismissButton = { TextButton(onClick = { confirmClearHistory = false }) { Text("Cancel") } },
         )
     }
 

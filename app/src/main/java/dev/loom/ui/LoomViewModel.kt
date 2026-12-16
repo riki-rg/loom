@@ -351,6 +351,11 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
 
     fun dismissPlaybackFailure() { _state.value = _state.value.copy(playbackError = null) }
 
+    fun clearHistory() {
+        store.clearHistory()
+        _state.value = _state.value.copy(history = emptyList())
+    }
+
     fun setLib(l: Lib) { _state.value = _state.value.copy(lib = l) }
 
     /**
