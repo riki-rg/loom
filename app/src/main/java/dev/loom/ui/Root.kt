@@ -301,16 +301,18 @@ fun Root(vm: LoomViewModel) {
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            state.error?.let { msg ->
-                Box(Modifier.padding(horizontal = 16.dp).glass(haze, corner = Radius.Card)) {
-                    Text(
-                        msg,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                    )
+            (state.playbackError ?: state.error)?.let { msg ->
+                Row(
+                    Modifier.padding(horizontal = 16.dp).fillMaxWidth().glass(haze, corner = Radius.Card)
+                        .padding(start = 14.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(msg, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 6.dp))
+                    if (state.playbackError != null) {
+                        TextButton(onClick = { state.current?.let { vm.play(it, state.queue) } }) { Text("Coba lagi") }
+                        TextButton(onClick = vm::dismissPlaybackFailure) { Text("Tutup") }
+                    }
                 }
             }
             NowPlayingPill(
@@ -1759,12 +1761,15 @@ fun TrackActionsBody(
                 Column(Modifier.weight(1f)) {
                     Text(track.title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
-                        track.artist.ifBlank { track.source.label },
+                        listOfNotNull(track.artist.takeIf { it.isNotBlank() }, track.source.label).joinToString(" · "),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    Music.playbackLimitNotice(track.source)?.let { notice ->
+                        Text(notice, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.tertiary)
+                    }
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Rounded.Close, contentDescription = "Close") }
             }

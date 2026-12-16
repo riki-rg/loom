@@ -123,6 +123,8 @@ class PlaybackService : MediaSessionService() {
             p.pause()
             val back = stableIndex
             if (back >= 0 && back != p.currentMediaItemIndex) p.seekTo(back, 0L)
+            android.util.Log.e("LoomPlayback", "Playback failed: ${error.errorCodeName}", error)
+            Playback.reportPlaybackFailure(error.errorCodeName)
             syncIsland()
         }
         override fun onTracksChanged(tracks: androidx.media3.common.Tracks) {
@@ -523,9 +525,9 @@ class PlaybackService : MediaSessionService() {
                 if (stream.bitrate > 0) resolvedBitrates[track.id] = stream.bitrate
                 // The waveform decodes this exact URL, so it describes the audio being heard.
                 resolvedUrls[track.id] = stream.url
-                resolvedHeaders[track.id] = if (stream.userAgent.isBlank()) emptyMap()
-                else mapOf("User-Agent" to stream.userAgent)
-                spec.withUri(android.net.Uri.parse(stream.url))
+                val headers = if (stream.userAgent.isBlank()) emptyMap() else mapOf("User-Agent" to stream.userAgent)
+                resolvedHeaders[track.id] = headers
+                spec.withUri(android.net.Uri.parse(stream.url)).withRequestHeaders(headers)
             }
             return ExoPlayer.Builder(ctx)
                 .setMediaSourceFactory(DefaultMediaSourceFactory(lazy))

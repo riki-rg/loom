@@ -67,6 +67,8 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
@@ -177,6 +179,14 @@ fun NowPlayingSheet(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            if (state.currentPreview) {
+                Text(
+                    "Pratinjau terbatas dari ${t.source.label}; durasi penuh mungkin tidak tersedia.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.semantics { contentDescription = "Playback limited to a preview from ${t.source.label}" },
+                )
+            }
 
             Spacer(Modifier.height(18.dp))
             Slider(

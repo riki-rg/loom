@@ -189,6 +189,12 @@ class Store(private val ctx: Context) {
         history = listOf(t) + history.filterNot { it.id == t.id && it.source == t.source }
     }
 
+    fun clearHistory(): List<Track> = history.also { history = emptyList() }
+
+    fun restoreHistory(items: List<Track>) {
+        history = items
+    }
+
     /**
      * Tracks the user picked themselves from the Search tab. Kept apart from `history` so the
      * Search screen stops mirroring the library: autoplay must not grow this list, and it must

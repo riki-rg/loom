@@ -12,7 +12,7 @@ The `last30days` run (2026-11-14 through 2026-12-14) found only 2 usable source 
 - [x] Keep playback controls reachable from the home/library and now-playing surfaces; cover loading, buffering, failure, ended, and empty-queue states. Existing surfaces and guards are present in the current app.
 - [x] Persist and restore queue/current track safely across process death and recover gracefully after a provider playback error. Queue/index persistence and error handling are present.
 - [x] Validate seek, previous/next, repeat, shuffle, background playback, audio focus, headset/media buttons, and notification controls. Existing Media3 playback integration covers these flows; maintain regression tests.
-- [ ] Preserve source attribution and show preview/full-track limits before users expect unavailable playback.
+- [ ] Preserve source attribution and show preview/full-track limits before users expect unavailable playback. *Source and provider-limit disclosure implemented in the action sheet and current player preview state; further playback-source verification remains.*
 
 ### P0.1 - Sleep timer
 - [ ] Add a timer control to the player with clear preset durations, remaining-time display, cancel/reset, and accessible labels.

@@ -67,6 +67,10 @@ object Playback {
     private var listener: Player.Listener? = null
     private var bound: LoomViewModel? = null
 
+    fun reportPlaybackFailure(errorCode: String) {
+        bound?.onPlaybackFailure(errorCode)
+    }
+
     fun attach(ctx: Context, vm: LoomViewModel) {
         // MainActivity calls this from onCreate, and a configuration change runs onCreate again.
         // Without this guard each recreation added another listener and another controller, so one

@@ -32,6 +32,14 @@ class ImportTest {
     }
 
     @Test
+    fun playbackLimitNoticesMatchProviderCapabilities() {
+        assertTrue(Music.playbackLimitNotice(Source.SPOTIFY)!!.contains("30-second preview"))
+        assertTrue(Music.playbackLimitNotice(Source.DEEZER)!!.contains("30-second preview"))
+        assertTrue(Music.playbackLimitNotice(Source.SOUNDCLOUD)!!.contains("availability"))
+        assertTrue(Music.playbackLimitNotice(Source.YT_MUSIC)!!.contains("availability"))
+    }
+
+    @Test
     fun providerKeysMatchTheRustSide() {
         // A typo here surfaces only as "unknown provider" at runtime, after a network round trip.
         assertEquals("spotify", Music.providerKey(Source.SPOTIFY))

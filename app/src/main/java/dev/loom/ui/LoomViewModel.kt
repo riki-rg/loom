@@ -10,6 +10,7 @@ import dev.loom.core.Source
 import dev.loom.core.Downloads
 import dev.loom.core.Store
 import dev.loom.core.Track
+import dev.loom.player.playbackErrorMessage
 import dev.loom.theme.Mode
 import dev.loom.theme.ThemeState
 import kotlinx.coroutines.Dispatchers
@@ -134,6 +135,7 @@ data class UiState(
     val repeat: RepeatMode = RepeatMode.OFF,
     val loading: Boolean = false,
     val error: String? = null,
+    val playbackError: String? = null,
     val shelves: List<Shelf> = emptyList(),
     /** Flat track rows for the home screen; shelves alone read as a wall of cards. */
     val topTracks: List<Track> = emptyList(),
@@ -153,6 +155,8 @@ data class UiState(
     val index: Int = -1,
     val playing: Boolean = false,
     val resolving: Boolean = false,
+    /** True only when the active resolved stream is provider-limited to a preview. */
+    val currentPreview: Boolean = false,
     /** Waveform peaks for the current track, 0..1; null until decoded (or when it cannot be). */
     val peaks: FloatArray? = null,
     /** Accent borrowed from the current artwork, so the waveform matches the poster. */
@@ -325,6 +329,12 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setSleepTimer(minutes: Int) { onSleepTimer?.invoke(minutes) }
+
+    fun onPlaybackFailure(message: String?) {
+        _state.value = _state.value.copy(playing = false, resolving = false, playbackError = playbackErrorMessage(message))
+    }
+
+    fun dismissPlaybackFailure() { _state.value = _state.value.copy(playbackError = null) }
 
     fun setLib(l: Lib) { _state.value = _state.value.copy(lib = l) }
 
@@ -667,7 +677,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         val idx = target.indexOf(track).coerceAtLeast(0)
         // Captured now: the resolve below is async and the user may switch tabs meanwhile.
         val fromSearch = _state.value.tab == Tab.SEARCH
-        _state.value = _state.value.copy(queue = target, index = idx, resolving = true, error = null)
+        _state.value = _state.value.copy(queue = target, index = idx, resolving = true, currentPreview = false, error = null, playbackError = null)
         store.saveQueue(target, idx)
         viewModelScope.launch {
             val stream = withContext(Dispatchers.IO) {
@@ -680,6 +690,7 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
                     _state.value = _state.value.copy(
                         resolving = false,
                         playing = true,
+                        currentPreview = it.preview,
                         history = store.history,
                         searchPlayed = store.searchPlayed,
                     )
