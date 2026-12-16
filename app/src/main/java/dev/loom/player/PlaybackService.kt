@@ -80,12 +80,12 @@ class PlaybackService : MediaSessionService() {
         sleepTimerEnd.set(end)
         sleepTimerJob = islandScope.launch {
             kotlinx.coroutines.delay(delayMs)
-            if (sleepTimerEnd.compareAndSet(end, 0L)) {
+            SleepTimer.expireIfCurrent(sleepTimerEnd, end) {
                 // Stop this item in place: expiry must not trigger the queue's next-track behavior.
                 session?.player?.pause()
                 syncIsland()
             }
-            sleepTimerJob = null
+            if (sleepTimerEnd.get() == 0L) sleepTimerJob = null
         }
     }
 

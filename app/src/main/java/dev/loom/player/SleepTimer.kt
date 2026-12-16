@@ -11,4 +11,14 @@ internal object SleepTimer {
 
     fun remainingMs(endElapsedMs: Long, nowElapsedMs: Long): Long =
         (endElapsedMs - nowElapsedMs).coerceAtLeast(0L)
+
+    fun expireIfCurrent(
+        deadline: java.util.concurrent.atomic.AtomicLong,
+        expectedEndElapsedMs: Long,
+        stopPlayback: () -> Unit,
+    ): Boolean {
+        if (!deadline.compareAndSet(expectedEndElapsedMs, 0L)) return false
+        stopPlayback()
+        return true
+    }
 }
