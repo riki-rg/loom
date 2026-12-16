@@ -150,9 +150,10 @@ fun Root(vm: LoomViewModel) {
     // Media3 has no position callback, so the position is polled. This used to run only while the
     // sheet was open, which froze the pill's progress line until the user expanded it.
     var position by remember { mutableStateOf(0L to 0L) }
-    LaunchedEffect(state.current?.id, state.playing, state.openPlayer, state.lyricsFull) {
-        while (state.current != null && (state.playing || state.openPlayer || state.lyricsFull)) {
+    LaunchedEffect(state.current?.id, state.playing, state.openPlayer, state.lyricsFull, state.sleepTimerEndElapsedMs) {
+        while (state.current != null && (state.playing || state.openPlayer || state.lyricsFull || state.sleepTimerEndElapsedMs > android.os.SystemClock.elapsedRealtime())) {
             position = Playback.position()
+            vm.syncSleepTimer(Playback.sleepTimerEndElapsedMs())
             kotlinx.coroutines.delay(500)
         }
         // Paused with everything closed: one last read so the line lands where playback stopped.

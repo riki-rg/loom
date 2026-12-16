@@ -136,6 +136,9 @@ data class UiState(
     val loading: Boolean = false,
     val error: String? = null,
     val playbackError: String? = null,
+    /** Monotonic deadline mirrors the service's active sleep timer for a live countdown. */
+    val sleepTimerEndElapsedMs: Long = 0L,
+    val sleepTimerRemainingMs: Long = 0L,
     val shelves: List<Shelf> = emptyList(),
     /** Flat track rows for the home screen; shelves alone read as a wall of cards. */
     val topTracks: List<Track> = emptyList(),
@@ -328,7 +331,19 @@ class LoomViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun setSleepTimer(minutes: Int) { onSleepTimer?.invoke(minutes) }
+    fun setSleepTimer(minutes: Int) {
+        onSleepTimer?.invoke(minutes)
+        val delayMs = if (minutes > 0) dev.loom.player.SleepTimer.delayMs(minutes) else null
+        val end = delayMs?.let { android.os.SystemClock.elapsedRealtime() + it } ?: 0L
+        _state.value = _state.value.copy(sleepTimerEndElapsedMs = end, sleepTimerRemainingMs = end - android.os.SystemClock.elapsedRealtime())
+    }
+
+    fun syncSleepTimer(endElapsedMs: Long) {
+        val remaining = dev.loom.player.SleepTimer.remainingMs(endElapsedMs, android.os.SystemClock.elapsedRealtime())
+        if (_state.value.sleepTimerEndElapsedMs != endElapsedMs || _state.value.sleepTimerRemainingMs / 1000 != remaining / 1000) {
+            _state.value = _state.value.copy(sleepTimerEndElapsedMs = endElapsedMs, sleepTimerRemainingMs = remaining)
+        }
+    }
 
     fun onPlaybackFailure(message: String?) {
         _state.value = _state.value.copy(playing = false, resolving = false, playbackError = playbackErrorMessage(message))

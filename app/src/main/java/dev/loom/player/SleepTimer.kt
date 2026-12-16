@@ -8,4 +8,7 @@ internal object SleepTimer {
         15, 30, 45, 60, 90 -> minutes * 60_000L
         else -> null
     }
+
+    fun remainingMs(endElapsedMs: Long, nowElapsedMs: Long): Long =
+        (endElapsedMs - nowElapsedMs).coerceAtLeast(0L)
 }

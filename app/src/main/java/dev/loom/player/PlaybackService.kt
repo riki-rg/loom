@@ -66,7 +66,6 @@ class PlaybackService : MediaSessionService() {
     }
     private var lyricsTrackId: String? = null
     private var sleepTimerJob: kotlinx.coroutines.Job? = null
-    private val sleepTimerEnd = java.util.concurrent.atomic.AtomicLong(0L)
 
     private fun setSleepTimer(minutes: Int) {
         sleepTimerJob?.cancel()
@@ -92,6 +91,8 @@ class PlaybackService : MediaSessionService() {
 
     fun sleepTimerRemainingMs(): Long =
         (sleepTimerEnd.get() - android.os.SystemClock.elapsedRealtime()).coerceAtLeast(0L)
+
+    fun sleepTimerEndElapsedMs(): Long = sleepTimerEnd.get()
 
     /**
      * Mirrors the player into the floating island. One listener, so the island can never drift
@@ -382,6 +383,8 @@ class PlaybackService : MediaSessionService() {
     override fun onDestroy() {
         runCatching { unregisterReceiver(islandReceiver) }
         islandScope.cancel()
+        sleepTimerJob?.cancel()
+        sleepTimerEnd.set(0L)
         lyricsJob?.cancel()
         island?.hide()
         island = null
@@ -408,6 +411,8 @@ class PlaybackService : MediaSessionService() {
         const val EXTRA_MS = "dev.loom.MS"
         const val EXTRA_MINUTES = "dev.loom.SLEEP_MINUTES"
         const val ACTION_SLEEP_TIMER = "dev.loom.SLEEP_TIMER"
+        private val sleepTimerEnd = java.util.concurrent.atomic.AtomicLong(0L)
+        fun sleepTimerEndElapsedMs(): Long = sleepTimerEnd.get()
 
         /**
          * One button has to serve three states, so each tap advances the cycle and wraps around.

@@ -55,6 +55,8 @@ object Playback {
         controller?.shuffleModeEnabled = on
     }
 
+    fun sleepTimerEndElapsedMs(): Long = PlaybackService.sleepTimerEndElapsedMs()
+
     fun setSleepTimer(minutes: Int) {
         val c = controller ?: return
         val command = androidx.media3.session.SessionCommand(PlaybackService.ACTION_SLEEP_TIMER, android.os.Bundle.EMPTY)

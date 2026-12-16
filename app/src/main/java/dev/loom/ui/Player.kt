@@ -250,7 +250,13 @@ fun NowPlayingSheet(
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                TextButton(onClick = { timer = true }) { Text("Timer") }
+                TextButton(onClick = { timer = true }) {
+                    val left = (state.sleepTimerRemainingMs / 1000).toInt()
+                    val label = if (left > 0) "Timer ${left / 60}:${(left % 60).toString().padStart(2, '0')}" else "Timer"
+                    Text(label, modifier = Modifier.semantics {
+                        contentDescription = if (left > 0) "Sleep timer, ${left / 60} minutes ${left % 60} seconds remaining" else "Sleep timer"
+                    })
+                }
                 IconButton(onClick = onLike) {
                     Icon(
                         if (liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,

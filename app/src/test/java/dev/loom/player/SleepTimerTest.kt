@@ -18,4 +18,9 @@ class SleepTimerTest {
         assertNull(SleepTimer.delayMs(-1))
         assertNull(SleepTimer.delayMs(120))
     }
+
+    @Test fun countdownClampsAtExpiryAndUsesMonotonicDeadline() {
+        assertEquals(2_500L, SleepTimer.remainingMs(12_500L, 10_000L))
+        assertEquals(0L, SleepTimer.remainingMs(10_000L, 12_500L))
+    }
 }
